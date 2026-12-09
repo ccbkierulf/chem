@@ -9,7 +9,7 @@
  *                         See apps-script/SETUP.txt, step 6.
  *   e.g. API_URL = 'https://script.google.com/macros/s/AKfy.../exec';
  */
-var API_URL = '';
+var API_URL = 'https://script.google.com/macros/s/AKfycbzvUytU6-sMXGJe3qPncKh8ckXvbtIoYpIJP6mhH46oiQOzAVjfY-siVJYrc__8AVPLmQ/exec';
 
 /* Teacher dashboard passcode (practice mode; in Live mode apps-script/Code.gs checks the same passcode).
  * Only a fingerprint (SHA-256 of "answer-along:" + passcode) is stored here, so the passcode itself
