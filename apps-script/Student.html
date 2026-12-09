@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<?!= include('Shared'); ?>
+</head>
+<body>
+<div class="top"><h1 id="ttl">answer along</h1><span class="chipname" id="who"></span></div>
+<div class="wrap" id="app"><div class="waiting"><div class="pulse"></div><p class="muted">Loading…</p></div></div>
+<script>
+var S = { me: null, state: null, q: null, key: null, sent: {}, editors: {}, review: null, rIndex: 0, polling: null, typed: localStorage.getItem('chem3name') || '' };
+var app = document.getElementById('app');
+function esc(s) { return Draw.esc(s == null ? '' : s); }
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  return new Promise(function (res, rej) {
+    var r = google.script.run.withSuccessHandler(res).withFailureHandler(function (e) { rej(e && e.message ? e : new Error(String(e))); });
+    r[fn].apply(r, args);
+  });
+}
+function boot() {
+  call('studentBoot', S.typed).then(function (b) {
+    S.me = b.me; S.state = b.state;
+    if (b.deck) document.getElementById('ttl').textContent = (b.deck.course || '') + ' · ' + (b.deck.short || 'answer along');
+    if (S.me.needsName) return showName();
+    document.getElementById('who').textContent = S.me.name + (S.me.typed ? ' (typed)' : '');
+    route(true);
+    startPolling();
+  }).catch(showError);
+}
+function showError(e) { app.innerHTML = '<div class="card"><p class="err">Something went wrong: ' + esc(e.message || e) + '</p><button class="btn" onclick="location.reload()">Try again</button></div>'; }
+
+function showName() {
+  var email = S.me.email;
+  app.innerHTML = '<div class="card"><h2 class="qtitle">Hi! What’s your name?</h2>' +
+    (email ? '<p class="muted">Signed in as ' + esc(email) + '. Type your name as Sir Claude has it in class.</p>' :
+             '<p class="muted">You aren’t signed in with your school account, so type your full name. Your answers are saved under it.</p>') +
+    '<input class="namebox" id="nm" autocomplete="name" placeholder="Full name" value="' + esc(email ? S.me.suggest || '' : S.typed) + '">' +
+    '<div class="row" style="margin-top:12px"><button class="btn" id="go">Continue</button><span class="status" id="nmst"></span></div></div>';
+  document.getElementById('go').onclick = function () {
+    var v = document.getElementById('nm').value.trim();
+    if (v.length < 3) { document.getElementById('nmst').textContent = 'Please type your full name.'; return; }
+    if (!email) { S.typed = v; localStorage.setItem('chem3name', v); }
+    document.getElementById('go').disabled = true;
+    (email ? call('setMyName', v) : Promise.resolve(null)).then(boot).catch(showError);
+  };
+}
+
+function startPolling() {
+  clearTimeout(S.polling);
+  var every = Math.max(3, Math.min(8, (S.state && S.state.poll) || 4)) * 1000;
+  S.polling = setTimeout(function () {
+    call('getState').then(function (st) {
+      var old = S.state; S.state = st;
+      if (!old || st.ver !== old.ver) route(false, old);
+      startPolling();
+    }).catch(function () { startPolling(); });
+  }, every);
+}
+
+function route(first, old) {
+  var st = S.state;
+  if (st.mode === 'live') {
+    S.review = null;
+    if (!st.qid) return waiting('Waiting for Sir Claude to open a question…');
+    var changedQ = !S.q || S.q.id !== st.qid || !old || old.opened !== st.opened;
+    if (changedQ || (st.revealed && !S.key)) {
+      call('getQuestion', st.qid).then(function (r) { S.q = r.q; S.key = r.key || null; renderLive(changedQ); }).catch(function () { waiting('Waiting for Sir Claude to open a question…'); });
+    } else renderLive(false);
+  } else if (st.mode === 'review') {
+    S.q = null; S.key = null;
+    if (!S.review || first || (old && old.mode !== 'review')) {
+      call('getReview', S.typed).then(function (r) { S.review = r; S.rIndex = Math.min(S.rIndex, r.questions.length - 1); renderReview(); }).catch(showError);
+    }
+  } else {
+    S.q = null; S.key = null; S.review = null;
+    waiting('Nothing is open right now.', 'When Sir Claude opens an activity, it will appear here by itself.');
+  }
+}
+function waiting(t, sub) {
+  app.innerHTML = '<div class="card waiting"><h2>' + esc(t) + '</h2><div class="pulse"></div><p class="muted">' + esc(sub || 'Keep this page open. The question will appear here by itself.') + '</p></div>';
+}
+
+/* ---------- live ---------- */
+function sentKey(pid) { return 'live|' + S.state.opened + '|' + pid; }
+function keepDrafts() {
+  S.drafts = S.drafts || {};
+  Object.keys(S.editors || {}).forEach(function (pid) { try { S.drafts[pid] = S.editors[pid].getMol(); } catch (e) {} });
+}
+function renderLive(fresh) {
+  var q = S.q, st = S.state;
+  if (fresh) { S.editors = {}; S.drafts = {}; } else keepDrafts();
+  var html = '<div class="card"><span class="kicker">act ' + q.act + ' · ' + esc(q.slide) + '</span><div class="qtitle">' + esc(q.title) + '</div>';
+  html += st.revealed ? '<div class="verdict info">Answers revealed.</div>' : (st.open ? '<p class="muted">Send each part. You can change an answer until Sir Claude closes the question.</p>' : '<div class="verdict info">Answers are closed for now.</div>');
+  html += '</div>';
+  q.parts.forEach(function (p) { html += '<div class="card" id="card-' + cssId(p.id) + '"></div>'; });
+  app.innerHTML = html;
+  q.parts.forEach(function (p) {
+    var key = S.key ? S.key.filter(function (k) { return k.id === p.id; })[0] : null;
+    renderPart(document.getElementById('card-' + cssId(p.id)), q, p, {
+      locked: !st.open || st.revealed, key: key, sent: S.sent[sentKey(p.id)],
+      onSend: function (resp, done) {
+        call('submitAnswer', { qid: q.id, partId: p.id, response: resp, typedName: S.typed }).then(function (r) {
+          S.sent[sentKey(p.id)] = { response: resp, correct: r.correct };
+          done(true, 'Sent ✓ You can still change it until the question closes.');
+        }).catch(function (e) { done(false, e.message); });
+      }
+    });
+  });
+}
+function cssId(s) { return String(s).replace(/[^a-zA-Z0-9]/g, '_'); }
+
+/* ---------- review ---------- */
+function renderReview() {
+  var r = S.review;
+  if (!r || r.mode !== 'review') return waiting('Nothing is open right now.');
+  var qs = r.questions, i = S.rIndex, q = qs[i];
+  var dots = qs.map(function (x, k) {
+    var st = partState(x), c = st === 'all' ? 'done' : (st === 'some' ? 'miss' : '');
+    return '<span class="' + c + (k === i ? ' cur' : '') + '"></span>';
+  }).join('');
+  var html = '<div class="card"><span class="kicker">review mode · ' + (i + 1) + ' of ' + qs.length + '</span>' +
+    '<div class="nav"><button class="btn ghost small" id="prev"' + (i ? '' : ' disabled') + '>‹ back</button><div class="dots">' + dots + '</div><button class="btn ghost small" id="next"' + (i < qs.length - 1 ? '' : ' disabled') + '>next ›</button></div>' +
+    '<span class="kicker">act ' + q.act + ' · ' + esc(q.slide) + '</span><div class="qtitle">' + esc(q.title) + '</div></div>';
+  q.parts.forEach(function (p) { html += '<div class="card" id="card-' + cssId(p.id) + '"></div>'; });
+  app.innerHTML = html;
+  document.getElementById('prev').onclick = function () { S.rIndex--; renderReview(); window.scrollTo(0, 0); };
+  document.getElementById('next').onclick = function () { S.rIndex++; renderReview(); window.scrollTo(0, 0); };
+  S.editors = {};
+  q.parts.forEach(function (p) {
+    var mine = (r.mine || {})[p.id], local = S.sent['review|' + p.id];
+    renderPart(document.getElementById('card-' + cssId(p.id)), q, p, {
+      locked: false, key: local ? local.key : null, sent: local || null, review: true,
+      prior: !local && mine ? mine : null,
+      onSend: function (resp, done) {
+        call('submitAnswer', { qid: q.id, partId: p.id, response: resp, typedName: S.typed }).then(function (res) {
+          S.sent['review|' + p.id] = { response: resp, correct: res.correct, key: res.key };
+          (S.review.mine || (S.review.mine = {}))[p.id] = { correct: res.correct === '' ? '' : (res.correct ? 'TRUE' : 'FALSE') };
+          renderReview();
+        }).catch(function (e) { done(false, e.message); });
+      }
+    });
+  });
+}
+function partState(q) {
+  var mine = (S.review && S.review.mine) || {}, n = 0, right = 0;
+  q.parts.forEach(function (p) { var m = mine[p.id]; if (m) { n++; if (m.correct === 'TRUE' || m.correct === '') right++; } });
+  if (!n) return 'none';
+  return right === q.parts.length ? 'all' : 'some';
+}
+
+/* ---------- one part ---------- */
+function renderPart(el, q, p, o) {
+  var lab = p.label ? '<span class="plabel">' + esc(p.label) + '</span>' : '';
+  var h = '';
+  var resp = o.sent ? o.sent.response : null;
+  if (p.type === 'choice') {
+    h += '<div class="prompt">' + lab + esc(p.prompt) + '</div><div class="opts">' + p.options.map(function (op) {
+      var cls = 'opt';
+      if (o.key) { cls += op.key === o.key.answer ? ' right' : ' dim'; }
+      else if (resp && resp.key === op.key) cls += ' on';
+      return '<button class="' + cls + '" data-k="' + op.key + '">' + (op.mol ? Draw.svg(op.mol, 150, 80, { maxScale: 26 }) : '') + '<span' + (op.mol || op.label.length > 14 ? ' style="font-size:16px"' : '') + '>' + esc(op.label) + '</span><span class="k">' + op.key + '</span></button>';
+    }).join('') + '</div>';
+  } else if (p.type === 'structure') {
+    h += '<div class="prompt">' + lab + esc(p.prompt) + '</div>';
+    if (p.reactant) h += '<div class="rx"><div><div class="ansfig">' + Draw.svg(p.reactant.mol, 170, 110, { maxScale: 30 }) + '</div><div class="name">' + esc(p.reactant.name) + '</div></div>' +
+      '<div class="arrow">' + esc(p.reagent || '') + '<br><span style="font-size:22px">' + (/made/.test(p.reagent || '') ? '' : '→') + '</span></div>' + (/made/.test(p.reagent || '') ? '' : '<div style="font-size:30px;font-weight:800;color:#9A9A9A">?</div>') + '</div>';
+    h += '<div class="tabs"><button data-tab="draw" class="on">✏️ Draw it</button><button data-tab="name">⌨️ Type the name</button>' + (p.allowNone ? '<button data-tab="none">∅ No reaction</button>' : '') + '</div>' +
+      '<div data-pane="draw"><div class="edhost"></div></div>' +
+      '<div data-pane="name" style="display:none"><input class="namebox" placeholder="e.g. butan-2-ol" autocapitalize="off" autocorrect="off" spellcheck="false"></div>' +
+      '<div data-pane="none" style="display:none"><p class="prompt">Choose this if you think nothing happens.</p></div>';
+  } else if (p.type === 'tests') {
+    h += '<div class="prompt">' + lab + 'Which tests are positive?</div><div class="rx"><div class="ansfig">' + Draw.svg(p.compound.mol, 200, 100, { maxScale: 30 }) + '</div><div class="name">' + esc(p.compound.name) + '</div></div>';
+    h += '<div class="tests">' + p.tests.map(function (t, k) {
+      var cur = resp && resp.signs ? resp.signs[k] : '';
+      return '<div>' + esc(t) + '</div><div class="pm" data-t="' + k + '"><button class="plus' + (cur === '+' ? ' on' : '') + '" data-s="+">+</button><button class="minus' + (cur === '-' ? ' on' : '') + '" data-s="-">−</button></div><div></div>';
+    }).join('') + '</div>';
+  } else if (p.type === 'match') {
+    h += '<div class="prompt">' + lab + esc(p.prompt) + '</div><div class="match">' + p.items.map(function (it) {
+      var cur = resp && resp.map ? resp.map[it.key] : '';
+      return '<div class="key">' + esc(it.key) + '</div><div><div class="info">' + esc(it.info) + '</div><select data-i="' + esc(it.key) + '"><option value="">choose…</option>' +
+        p.options.map(function (op) { return '<option' + (cur === op ? ' selected' : '') + '>' + esc(op) + '</option>'; }).join('') + '</select></div>';
+    }).join('') + '</div>';
+  } else if (p.type === 'text') {
+    h += '<div class="prompt">' + lab + esc(p.prompt) + '</div><textarea class="namebox" placeholder="Type your answer">' + esc(resp && resp.text || '') + '</textarea>';
+  }
+  h += '<div class="row" style="margin-top:12px"><button class="btn sendbtn">' + (o.sent ? 'Send again' : 'Send') + '</button><span class="status"></span></div><div class="fb"></div>';
+  el.innerHTML = h;
+
+  var status = el.querySelector('.status'), send = el.querySelector('.sendbtn'), fb = el.querySelector('.fb');
+  var chosen = resp && resp.key || '', tab = 'draw', signs = resp && resp.signs ? resp.signs.slice() : ['', '', ''], ed = null;
+  if (p.type === 'choice') el.querySelectorAll('.opt').forEach(function (b) {
+    b.onclick = function () { if (o.locked) return; chosen = b.getAttribute('data-k'); el.querySelectorAll('.opt').forEach(function (x) { x.classList.toggle('on', x === b); }); };
+  });
+  if (p.type === 'structure') {
+    ed = new Draw.Editor(el.querySelector('.edhost'));
+    S.editors[p.id] = ed;
+    if (resp && resp.kind === 'draw') ed.setMol(resp.mol);
+    else if (S.drafts && S.drafts[p.id] && S.drafts[p.id].atoms.length) ed.setMol(S.drafts[p.id]);
+    var nameIn = el.querySelector('[data-pane="name"] input');
+    if (resp && resp.kind === 'name') nameIn.value = resp.text;
+    function setTab(t) {
+      tab = t;
+      el.querySelectorAll('[data-tab]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tab') === t); });
+      el.querySelectorAll('[data-pane]').forEach(function (d) { d.style.display = d.getAttribute('data-pane') === t ? '' : 'none'; });
+    }
+    el.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { setTab(b.getAttribute('data-tab')); }; });
+    if (resp && resp.kind) setTab(resp.kind);
+  }
+  if (p.type === 'tests') el.querySelectorAll('.pm').forEach(function (g) {
+    var k = +g.getAttribute('data-t');
+    g.querySelectorAll('button').forEach(function (b) {
+      b.onclick = function () { if (o.locked) return; signs[k] = b.getAttribute('data-s'); g.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); };
+    });
+  });
+
+  function collect() {
+    if (p.type === 'choice') return chosen ? { key: chosen } : null;
+    if (p.type === 'structure') {
+      if (tab === 'none') return { kind: 'none' };
+      if (tab === 'name') { var t = el.querySelector('[data-pane="name"] input').value.trim(); return t ? { kind: 'name', text: t } : null; }
+      if (ed.isEmpty()) return null;
+      if (ed.hasProblems()) { status.className = 'status err'; status.textContent = 'Fix the atom in red first (too many bonds).'; return 'stop'; }
+      return { kind: 'draw', mol: ed.getMol() };
+    }
+    if (p.type === 'tests') return signs.every(function (s) { return s; }) ? { signs: signs } : null;
+    if (p.type === 'match') {
+      var m = {}, all = true;
+      el.querySelectorAll('select').forEach(function (s) { m[s.getAttribute('data-i')] = s.value; if (!s.value) all = false; });
+      return all ? { map: m } : null;
+    }
+    if (p.type === 'text') { var v = el.querySelector('textarea').value.trim(); return v ? { text: v } : null; }
+  }
+  send.onclick = function () {
+    var r = collect();
+    if (r === 'stop') return;
+    if (!r) { status.className = 'status err'; status.textContent = 'Answer every part of this first.'; return; }
+    send.disabled = true; status.className = 'status'; status.textContent = 'Sending…';
+    o.onSend(r, function (ok, text) {
+      send.disabled = false; status.className = 'status ' + (ok ? 'ok' : 'err'); status.textContent = text || '';
+      if (ok) send.textContent = 'Send again';
+    });
+  };
+  if (o.locked) {
+    send.disabled = true;
+    el.querySelectorAll('input,textarea,select').forEach(function (x) { x.disabled = true; });
+    if (!o.sent) status.textContent = o.key ? 'You didn’t send an answer for this one.' : 'Closed.';
+  }
+  if (o.sent && !o.key && !o.review) { status.className = 'status ok'; status.textContent = 'Sent ✓'; }
+  if (o.prior && !o.sent) { fb.innerHTML = '<div class="verdict info">Earlier you answered: ' + esc(o.prior.answer || '') + (o.prior.correct === 'TRUE' ? ' ✓' : (o.prior.correct === 'FALSE' ? ' ✗' : '')) + '</div>'; }
+  if (o.key) fb.innerHTML = verdict(p, o.key, o.sent);
+}
+
+function verdict(p, key, sent) {
+  var c = sent ? sent.correct : null, head;
+  if (p.type === 'text') head = '<div class="verdict info"><b>A good answer:</b> ' + esc(key.model) + '</div>';
+  else {
+    var cls = c === true ? 'right' : (c === false ? 'wrong' : 'info');
+    head = '<div class="verdict ' + cls + '">' + (c === true ? '<b>Right!</b> ' : (c === false ? '<b>Not quite.</b> ' : '')) + answerText(p, key) + (key.explain ? '<br>' + esc(key.explain) : '') + '</div>';
+  }
+  return head;
+}
+function answerText(p, key) {
+  var a = key.answer;
+  if (p.type === 'choice') { var op = p.options.filter(function (x) { return x.key === a; })[0]; return 'Answer: <b>' + esc(a + ' · ' + (op ? op.label : '')) + '</b>'; }
+  if (p.type === 'structure') {
+    if (a.none) return 'Answer: <b>no reaction</b>';
+    return 'Answer: <b>' + esc(a.name) + '</b><br><span class="ansfig">' + Draw.svg(a.mol, 220, 120, { maxScale: 30 }) + '</span>';
+  }
+  if (p.type === 'tests') return 'Answer: ' + p.tests.map(function (t, k) { return esc(t) + ' <b>' + (a[k] === '+' ? '+' : '−') + '</b>'; }).join(' · ');
+  if (p.type === 'match') return 'Answer: ' + Object.keys(a).map(function (k) { return '<b>' + esc(k) + '</b> ' + esc(a[k]); }).join(' · ');
+  return '';
+}
+boot();
+</script>
+</body>
+</html>

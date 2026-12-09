@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chem 3 · class responses</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&family=Raleway:wght@700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+<script src="config.js"></script>
+<script>window.ANSWER_ALONG_PAGE = "teacher";</script>
+<script src="assets/chem-draw.js"></script>
+<script src="assets/backend.js"></script>
+<style>
+  body { background:#F7F5F1; }
+  .layout { display:grid; grid-template-columns:300px 1fr; gap:16px; padding:16px; max-width:1400px; margin:0 auto; }
+  @media (max-width:900px) { .layout { grid-template-columns:1fr; } }
+  .side { background:#fff; border-radius:16px; padding:12px; align-self:start; position:sticky; top:68px; max-height:calc(100vh - 84px); overflow:auto; }
+  .act { font-family:Raleway, Inter, sans-serif; font-weight:800; color:var(--brick); margin:12px 6px 6px; font-size:15px; }
+  .qbtn { display:block; width:100%; text-align:left; background:none; border:0; border-radius:10px; padding:8px 10px; font-size:14px; color:var(--ink); }
+  .qbtn small { display:block; color:var(--light); font-size:12px; }
+  .qbtn.sel { background:var(--sky); }
+  .qbtn.live { box-shadow:inset 4px 0 0 var(--green); }
+  .seg { display:inline-flex; background:rgba(255,255,255,0.18); border-radius:12px; padding:3px; }
+  .seg button { background:none; border:0; color:#fff; padding:6px 12px; border-radius:9px; font-weight:700; font-size:14px; }
+  .seg button.on { background:#fff; color:var(--brick); }
+  .top input { border-radius:10px; border:0; padding:7px 10px; width:170px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 4px; }
+  .pill { display:inline-block; border-radius:999px; padding:4px 12px; font-size:13px; font-weight:700; }
+  .pill.green { background:#E2F0E6; color:var(--green); } .pill.grey { background:var(--chip); color:var(--grey); } .pill.blue { background:var(--sky); color:var(--blue); }
+  .bar { height:26px; border-radius:8px; background:var(--chip); position:relative; overflow:hidden; margin:4px 0; }
+  .bar > span { position:absolute; left:0; top:0; bottom:0; }
+  .bar label { position:relative; z-index:1; font-size:13px; font-weight:700; padding:0 10px; line-height:26px; }
+  .rw { display:flex; height:26px; border-radius:8px; overflow:hidden; background:var(--chip); margin:6px 0 10px; font-size:13px; font-weight:700; color:#fff; }
+  .rw div { display:flex; align-items:center; justify-content:center; white-space:nowrap; }
+  table.ans { width:100%; border-collapse:collapse; font-size:14px; }
+  table.ans td, table.ans th { text-align:left; padding:6px 8px; border-bottom:1px solid #EEE9E1; vertical-align:middle; }
+  table.ans th { color:var(--grey); font-size:12px; text-transform:uppercase; letter-spacing:0.05em; }
+  .tick { font-weight:800; } .tick.t { color:var(--green); } .tick.f { color:var(--red); }
+  .tag { font-size:11px; background:#FFF2D6; color:#8A5A00; border-radius:6px; padding:1px 6px; margin-left:6px; }
+  .keybox { background:var(--paper); border-radius:12px; padding:10px 12px; margin:8px 0; font-size:14px; }
+  .link { font-size:13px; word-break:break-all; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:700px) { .grid2 { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1 id="ttl">class responses</h1>
+  <div class="seg" id="modeSeg"><button data-m="off">Off</button><button data-m="live">Live</button><button data-m="review">Review</button></div>
+  <input id="section" list="sections" placeholder="class section, e.g. 11-Sampaguita"><datalist id="sections"></datalist>
+</div>
+<div id="app"><div class="wrap"><div class="card waiting"><div class="pulse"></div><p class="muted">Loading…</p></div></div></div>
+<script>
+var T = { pin: sessionStorage.getItem('chem3pin') || '', st: null, qs: [], sel: null, view: 'live', timer: null, url: '', results: null };
+var app = document.getElementById('app');
+function esc(s) { return Draw.esc(s == null ? '' : s); }
+function call(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  return new Promise(function (res, rej) {
+    var r = google.script.run.withSuccessHandler(res).withFailureHandler(function (e) { rej(e && e.message ? e : new Error(String(e))); });
+    r[fn].apply(r, args);
+  });
+}
+function boot() {
+  call('teacherBoot', T.pin).then(function (b) {
+    if (b.needPin) return askPin();
+    T.st = b.state; T.qs = b.questions; T.url = location.href.replace(/teacher\.html.*$/, "student.html"); T.local = window.ANSWER_ALONG_MODE === "local";
+    T.acts = (b.deck && b.deck.acts) || {};
+    if (b.deck) document.getElementById('ttl').textContent = (b.deck.course || '') + ' · ' + b.deck.title;
+    document.getElementById('sections').innerHTML = (b.sections || []).map(function (s) { return '<option value="' + esc(s) + '">'; }).join('');
+    document.getElementById('section').value = T.st.section || '';
+    T.sel = T.st.qid && qById(T.st.qid) ? T.st.qid : T.qs[0].id;
+    T.view = T.st.mode === 'review' ? 'review' : 'live';
+    layout(); refresh();
+  }).catch(function (e) { app.innerHTML = '<div class="wrap"><div class="card err">' + esc(e.message) + '</div></div>'; });
+}
+function askPin() {
+  app.innerHTML = '<div class="wrap"><div class="card"><h2 class="qtitle">Teacher PIN</h2><p class="muted">This page could not recognise your account. Type the Teacher PIN from the Settings sheet.</p>' +
+    '<input class="namebox" id="pin" inputmode="numeric"><div class="row" style="margin-top:10px"><button class="btn" id="go">Open dashboard</button></div></div></div>';
+  document.getElementById('go').onclick = function () { T.pin = document.getElementById('pin').value.trim(); sessionStorage.setItem('chem3pin', T.pin); boot(); };
+}
+function setState(patch) {
+  return call('teacherSet', T.pin, patch).then(function (st) { T.st = st; drawTop(); drawSide(); drawMain(); refresh(); }).catch(function (e) { alert(e.message); });
+}
+function layout() {
+  app.innerHTML = '<div class="layout"><div class="side" id="side"></div><div id="main"></div></div>';
+  document.querySelectorAll('#modeSeg button').forEach(function (b) {
+    b.onclick = function () {
+      var m = b.getAttribute('data-m');
+      if (m === 'live' && !document.getElementById('section').value.trim()) { alert('Type the class section first (top bar), so answers from different sections stay apart.'); return; }
+      T.view = m === 'review' ? 'review' : 'live';
+      setState({ mode: m, open: false, revealed: false });
+    };
+  });
+  var sec = document.getElementById('section');
+  sec.onchange = function () { setState({ section: sec.value.trim() }); };
+  drawTop(); drawSide(); drawMain();
+}
+function drawTop() {
+  document.querySelectorAll('#modeSeg button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-m') === (T.st.mode || 'off')); });
+}
+function drawSide() {
+  var h = '', act = 0, names = T.acts || {};
+  T.qs.forEach(function (q) {
+    if (q.act !== act) { act = q.act; h += '<div class="act">' + esc(names[act] || ('act ' + act)) + '</div>'; }
+    var live = T.st.mode === 'live' && T.st.qid === q.id;
+    h += '<button class="qbtn' + (q.id === T.sel ? ' sel' : '') + (live ? ' live' : '') + '" data-q="' + q.id + '">' + esc(q.title) + '<small>' + esc(q.slide) + (live ? ' · on phones now' : '') + '</small></button>';
+  });
+  h += '<div class="act">students</div><button class="btn ghost small" id="sumBtn" style="margin:4px 6px">Per-student summary</button>';
+  h += '<div class="act">student link</div><div class="link muted" style="margin:0 6px">' + esc(T.url || '(shown after you deploy)') + '</div>';
+  if (T.local) h += '<div class="act">practice mode</div><div class="muted" style="margin:0 6px;font-size:13px">No server is connected, so phones work through every question on their own (review mode) and answers stay on each phone. Here you see the keys and the answers made on this computer. For Live mode with the Google Sheet, see apps-script/SETUP.txt.</div>';
+  var side = document.getElementById('side'); side.innerHTML = h;
+  side.querySelectorAll('[data-q]').forEach(function (b) { b.onclick = function () { T.sel = b.getAttribute('data-q'); T.results = null; drawSide(); drawMain(); refresh(); }; });
+  document.getElementById('sumBtn').onclick = summary;
+}
+function qById(id) { return T.qs.filter(function (q) { return q.id === id; })[0]; }
+function drawMain() {
+  var q = qById(T.sel), st = T.st, m = document.getElementById('main');
+  var isLive = st.mode === 'live', onPhones = isLive && st.qid === q.id;
+  var h = '<div class="card"><span class="kicker">act ' + q.act + ' · ' + esc(q.slide) + '</span><div class="qtitle">' + esc(q.title) + '</div><div class="ctrl">';
+  if (st.mode === 'off') h += '<span class="pill grey">Off: phones show “nothing open”</span><span class="muted">Switch to Live (class) or Review (practice) at the top.</span>';
+  else if (st.mode === 'review') h += '<span class="pill blue">Review mode: students work through every question at their own pace</span>';
+  else {
+    if (!onPhones) h += '<button class="btn" id="openBtn">Open on phones</button><span class="muted">Section: ' + esc(st.section || '—') + '</span>';
+    else {
+      h += st.open ? '<span class="pill green">Open: taking answers</span><button class="btn ghost" id="closeBtn">Close answers</button>' : '<span class="pill grey">Closed</span><button class="btn ghost" id="reopenBtn">Reopen</button>';
+      h += st.revealed ? '<span class="pill blue">Answer shown on phones</span><button class="btn ghost" id="hideBtn">Hide answer</button>' : '<button class="btn" id="revealBtn">Reveal answer</button>';
+      h += '<button class="btn ghost" id="nextBtn">Next question ›</button>';
+    }
+  }
+  h += '</div><div class="muted" id="answered"></div></div><div id="parts"></div>';
+  m.innerHTML = h;
+  function on(id, f) { var b = document.getElementById(id); if (b) b.onclick = f; }
+  on('openBtn', function () { setState({ qid: q.id, open: true, revealed: false }); });
+  on('closeBtn', function () { setState({ open: false }); });
+  on('reopenBtn', function () { setState({ open: true, revealed: false }); });
+  on('revealBtn', function () { setState({ open: false, revealed: true }); });
+  on('hideBtn', function () { setState({ revealed: false }); });
+  on('nextBtn', function () {
+    var i = T.qs.indexOf(q); if (i < T.qs.length - 1) { T.sel = T.qs[i + 1].id; T.results = null; setState({ qid: T.sel, open: true, revealed: false }); }
+  });
+  drawParts();
+}
+function drawParts() {
+  var q = qById(T.sel), r = T.results, box = document.getElementById('parts');
+  if (!box) return;
+  document.getElementById('answered').textContent = r ? (r.answered + ' student' + (r.answered === 1 ? '' : 's') + ' answered' + (T.view === 'live' ? ' in ' + (T.st.section || 'this section') : ' in review mode')) : '';
+  box.innerHTML = q.parts.map(function (p, k) {
+    var pr = r ? r.parts[k] : null, n = pr ? pr.list.length : 0;
+    var h = '<div class="card"><div class="prompt">' + (p.label ? '<span class="plabel">' + esc(p.label) + '</span>' : '') + esc(p.prompt || '') + '</div>';
+    if (p.reactant) h += '<div class="rx"><div class="ansfig">' + Draw.svg(p.reactant.mol, 160, 90, { maxScale: 26 }) + '</div><div class="name">' + esc(p.reactant.name) + '<br>' + esc(p.reagent || '') + '</div></div>';
+    if (p.compound) h += '<div class="rx"><div class="ansfig">' + Draw.svg(p.compound.mol, 160, 90, { maxScale: 26 }) + '</div><div class="name">' + esc(p.compound.name) + '</div></div>';
+    h += '<div class="keybox"><b>Key:</b> ' + keyText(p) + (p.explain ? '<br><span class="muted">' + esc(p.explain) + '</span>' : '') + '</div>';
+    if (pr) {
+      if (p.type !== 'text' && n) {
+        var R = pr.right, W = pr.wrong, tot = Math.max(1, R + W);
+        h += '<div class="rw">' + (R ? '<div style="background:var(--green);width:' + (100 * R / tot) + '%">' + R + ' right</div>' : '') + (W ? '<div style="background:var(--red);width:' + (100 * W / tot) + '%">' + W + ' wrong</div>' : '') + '</div>';
+      }
+      if (p.type === 'choice') {
+        h += p.options.map(function (o) {
+          var c = pr.counts[o.key] || 0, pct = n ? 100 * c / n : 0;
+          return '<div class="bar"><span style="width:' + pct + '%;background:' + (o.key === p.answer ? '#9BD0AE' : '#E7B9B4') + '"></span><label>' + esc(o.key + ' · ' + o.label) + ' — ' + c + '</label></div>';
+        }).join('');
+      }
+      h += n ? '<table class="ans"><tr><th>Name</th><th>Answer</th><th></th></tr>' + pr.list.map(function (a) {
+        var ans = a.mol ? '<span class="ansfig">' + Draw.svg(a.mol, 150, 70, { maxScale: 22 }) + '</span><div class="muted">' + esc(a.smiles || '') + '</div>' : esc(a.answer);
+        var t = a.correct === 'TRUE' ? '<span class="tick t">✓</span>' : (a.correct === 'FALSE' ? '<span class="tick f">✗</span>' : '');
+        return '<tr><td>' + esc(a.name) + (a.typed ? '<span class="tag">typed name</span>' : '') + '</td><td>' + ans + '</td><td>' + t + '</td></tr>';
+      }).join('') + '</table>' : '<p class="muted">No answers yet.</p>';
+    } else h += '<p class="muted">Loading answers…</p>';
+    return h + '</div>';
+  }).join('');
+}
+function keyText(p) {
+  var a = p.answer;
+  if (p.type === 'choice') { var o = p.options.filter(function (x) { return x.key === a; })[0]; return esc(a + ' · ' + (o ? o.label : '')); }
+  if (p.type === 'structure') return a.none ? 'no reaction' : '<span class="ansfig">' + Draw.svg(a.mol, 160, 80, { maxScale: 24 }) + '</span> ' + esc(a.name) + ' <span class="muted">(' + esc(a.smiles) + ')</span>';
+  if (p.type === 'tests') return p.tests.map(function (t, k) { return esc(t) + ' ' + (a[k] === '+' ? '+' : '−'); }).join(' · ');
+  if (p.type === 'match') return Object.keys(a).map(function (k) { return esc(k + ': ' + a[k]); }).join(' · ');
+  if (p.type === 'text') return esc(p.model || '');
+  return '';
+}
+function refresh() {
+  clearTimeout(T.timer);
+  var mode = T.st.mode === 'review' ? 'review' : 'live';
+  T.view = mode;
+  call('teacherResults', T.pin, T.sel, T.st.section || '', mode).then(function (r) {
+    if (r.qid !== T.sel) return;
+    T.results = r; drawParts();
+    if (r.state && r.state.ver !== T.st.ver) { T.st = r.state; drawTop(); drawSide(); drawMain(); }
+  }).catch(function (e) { var a = document.getElementById('answered'); if (a) a.textContent = e.message; })
+    .then(function () { T.timer = setTimeout(refresh, 3000); });
+}
+function summary() {
+  var mode = T.st.mode === 'review' ? 'review' : 'live';
+  call('teacherSummary', T.pin, T.st.section || '', mode).then(function (list) {
+    var m = document.getElementById('main');
+    m.innerHTML = '<div class="card"><span class="kicker">' + (mode === 'live' ? 'live · ' + esc(T.st.section || 'all sections') : 'review mode') + '</span><div class="qtitle">Per-student summary</div><p class="muted">Also saved to the Summary sheet. Open-ended answers are not counted as right or wrong.</p>' +
+      (list.length ? '<table class="ans"><tr><th>Name</th><th>Parts answered</th><th>Right</th><th>Wrong</th></tr>' + list.map(function (s) {
+        return '<tr><td>' + esc(s.name) + (String(s.key).indexOf('typed:') === 0 ? '<span class="tag">typed name</span>' : '') + '</td><td>' + s.answered + '</td><td class="tick t">' + s.right + '</td><td class="tick f">' + s.wrong + '</td></tr>';
+      }).join('') + '</table>' : '<p class="muted">No answers yet.</p>') + '<div class="row" style="margin-top:12px"><button class="btn ghost small" id="back">‹ back to questions</button></div></div>';
+    document.getElementById('back').onclick = function () { drawMain(); refresh(); };
+    clearTimeout(T.timer);
+  }).catch(function (e) { alert(e.message); });
+}
+boot();
+</script>
+</body>
+</html>
