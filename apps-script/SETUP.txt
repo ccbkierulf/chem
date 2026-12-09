@@ -1,84 +1,56 @@
-ANSWER ALONG · live and review answers for a lesson deck's non-graded items
-Setup takes about 10 minutes, once. Use your school Google account.
+ANSWER ALONG · Live mode with Google Sheets (set up ONCE, then it works for every LG)
 
-FILES IN THIS FOLDER
-  Code.gs        server code (paste as a Script file named Code)
-  Questions.gs   this deck's questions with answers (Script file named Questions)
-  Shared.html    look + molecule maker (HTML file named Shared)
-  Student.html   the phone page (HTML file named Student)
-  Teacher.html   your dashboard (HTML file named Teacher)
+What you get: Off / Live / Review on the teacher dashboard, and every answer saved in Google Sheets.
+Each LG gets its own Google Sheet, made for you automatically ("Chem 3 LG 3.3–3.6", "Chem 3 LG 4.1", ...),
+all inside one Google Drive folder called "Chem 3 answer along".
 
-1. MAKE THE SHEET
-   Make a new Google Sheet, e.g. "Chem 3 answer along". All answers will be saved here.
+ONE-TIME SETUP (about 5 minutes)
 
-2. PASTE THE CODE
-   In the sheet: Extensions > Apps Script.
-   - In Code.gs, delete what is there and paste all of Code.gs.
-   - Click + > Script, name it  Questions  and paste Questions.gs.
-   - Click + > HTML, name it  Shared  and paste Shared.html.
-   - Click + > HTML, name it  Student  and paste Student.html.
-   - Click + > HTML, name it  Teacher  and paste Teacher.html.
-   (Type the names exactly; Apps Script adds .gs / .html itself.)
-   Click Save (the disk icon).
+1. Open https://script.google.com and click  New project.
+   Click "Untitled project" at the top and name it  Chem 3 answer along.
 
-3. RUN SETUP ONCE
-   In the toolbar choose the function  setup  and click Run.
-   Google asks for permission: Review permissions > your account > Allow.
-   (If you see "Google hasn't verified this app": Advanced > Go to ... It is your own script.)
-   Back in the sheet you now have the tabs Answers, Roster and Settings.
-   Settings holds a Teacher PIN (only needed if the dashboard can't recognise your account).
+2. In the editor you see a file Code.gs with a few lines in it. Select all of it and delete it.
+   Open this folder's Code.gs, copy ALL of it, and paste it in. Click Save (the disk icon).
 
-4. DEPLOY THE STUDENT LINK
-   Deploy > New deployment > gear icon > Web app.
-     Execute as:        Me
-     Who has access:    Anyone within (your school domain)
-   Deploy, then copy the Web app URL.
-     Students:   that URL                      (post it on Google Classroom)
-     You:        that URL + ?page=teacher       (your dashboard; bookmark it)
-   Students on this link are signed in automatically; the first time, they confirm their name
-   (saved in the Roster tab, where you can correct it).
+3. In the toolbar, pick the function  setup  and click  Run.
+   Google asks for permission: Review permissions > choose your account > Allow.
+   (If you see "Google hasn't verified this app": Advanced > Go to Chem 3 answer along. It is your own script.)
+   The log at the bottom says "Setup done" with a link to the new Drive folder.
 
-5. BACKUP LINK (for students who can't sign in with their school account)
-   Deploy > New deployment > Web app again, but Who has access: Anyone.
-   Students on this link type their full name; the dashboard marks them "typed name".
-   Keep this link for those students only.
+4. Click  Deploy > New deployment. Click the gear icon next to "Select type" > Web app.
+     Description:      answer along
+     Execute as:       Me
+     Who has access:   Anyone
+   Click Deploy, then copy the  Web app URL  (it ends in /exec).
+
+5. Give that URL to Claude (or put it in config.js on GitHub: var API_URL = '...the URL...';).
+   The website switches to Live mode about a minute later.
+
+EACH NEW LG
+   Nothing to do here. Claude swaps the questions on the website. The first time you open the teacher
+   dashboard for the new LG, it makes that LG's Google Sheet in the Drive folder. Older LGs' sheets stay as they were.
+   The dashboard shows a link to the current LG's sheet on the left.
 
 IN CLASS (LIVE)
-   Open the dashboard, type the class section at the top (e.g. 11-Sampaguita), click Live.
+   Open the dashboard (ccbkierulf.github.io/chem/teacher.html), type the passcode,
+   type the class section at the top (e.g. 11-Sampaguita), click Live.
    Click a question on the left > Open on phones. Answers appear within a few seconds.
-   Close answers / Reveal answer (phones show right or wrong and the correct answer) / Next question.
-   Change the section box when you teach the next section; answers stay separate.
+   Close answers / Reveal answer / Next question. Change the section box for the next section.
 
 AFTER CLASS (REVIEW)
-   Click Review. Students go through all the questions at their own pace and get instant feedback.
-   Review answers are kept apart from the live ones. Click Off to close everything.
+   Click Review: students go through all the questions at their own pace with instant feedback.
+   Click Off to close everything.
 
-RECORDS
+RECORDS (in each LG's sheet)
    Answers tab: one row per answer (time, section, mode, student, answer, right/wrong, SMILES).
-   Per-student summary button: right/wrong counts per student, also written to the Summary tab.
-   Settings > Poll seconds: how often phones check for the next question (default 4).
+   Summary tab: written when you click Per-student summary on the dashboard.
+   The hidden tab "Questions (do not edit)" holds the LG's questions and answer key.
 
-NEXT DECK (same sheet, same links)
-   Open Extensions > Apps Script, select Questions.gs, delete everything in it and paste the new
-   Questions.gs. Save, then Deploy > Manage deployments > pencil > Version: New version > Deploy
-   (do this for both deployments). Old answers stay in the Answers tab under the old deck's question ids.
-
-IF YOU CHANGE THE CODE LATER
-   Deploy > Manage deployments > pencil > Version: New version > Deploy. The links stay the same.
+IF CLAUDE CHANGES Code.gs LATER
+   Paste the new Code.gs over the old one, Save, then Deploy > Manage deployments > pencil icon >
+   Version: New version > Deploy. The URL stays the same.
 
 NOTES
-   - Drawn answers are checked by structure, so any correct way of drawing them counts.
-     Typed names accept the IUPAC name and common older forms (e.g. 2-methyl-1-propanol).
-   - If your school's Google admin blocks Apps Script web apps or the "Anyone" option,
-     ask them to allow it, or use only the school-domain link.
-
-6. (OPTIONAL) CONNECT THE GITHUB PAGES SITE TO THIS SHEET
-   Without this, the GitHub Pages site is a self-paced practice site (answers stay on each phone).
-   To get Live mode and the Sheet on the GitHub Pages site too:
-   - Use this folder's Code.gs (it has doPost, the part the website talks to).
-   - Deploy > New deployment > Web app, Execute as: Me, Who has access: Anyone. Copy the URL.
-   - On GitHub, open config.js, click the pencil, put the URL between the quotes:
-       var API_URL = 'https://script.google.com/macros/s/.../exec';
-     and click Commit changes. The site updates in about a minute.
-   On the website everyone types their name (no Google sign-in), and the teacher page asks
-   for the Teacher PIN from the Settings tab.
+   - The teacher passcode is the same as on the website. Code.gs keeps only its fingerprint.
+   - Students type their name (no Google sign-in needed).
+   - If your school account blocks "Who has access: Anyone", use a personal Gmail account for steps 1 to 4.

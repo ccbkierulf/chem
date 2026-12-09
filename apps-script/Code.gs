@@ -1,33 +1,64 @@
 /**
- * Answer along: live and review answers for the non-graded items of a lesson deck.
- * The questions live in Questions.gs (DECK and QUESTIONS); swap that file for each new deck.
- * Answers are saved in this spreadsheet.
+ * Answer along: the server for the GitHub Pages website (ccbkierulf.github.io/chem).
+ * Set up ONCE (see SETUP.txt). It serves every LG:
+ *   - the website's teacher dashboard sends the current LG's questions here when it opens;
+ *   - the first time a new LG arrives, a new Google Sheet "Chem 3 LG x.y" is made in the Drive
+ *     folder "Chem 3 answer along", and that LG's answers are saved there.
  * C. C. B. Kierulf · PSHS-NMC
  */
 
-var SHEET_ANSWERS = 'Answers', SHEET_ROSTER = 'Roster', SHEET_SETTINGS = 'Settings', SHEET_SUMMARY = 'Summary';
+var SHEET_ANSWERS = 'Answers', SHEET_ROSTER = 'Roster', SHEET_SUMMARY = 'Summary', SHEET_DECK = 'Questions (do not edit)';
 var ANSWER_HEAD = ['Time', 'Class section', 'Mode', 'Student key', 'Name', 'Question', 'Part', 'Answer', 'Correct', 'SMILES', 'Detail'];
+var FOLDER_NAME = 'Chem 3 answer along';
+var POLL_SECONDS = 4; // how often phones check for the next question
+// fingerprint of the teacher passcode: SHA-256 of "answer-along:" + passcode (same as config.js on the website)
+var TEACHER_PASSCODE_SHA256 = 'e91e51922438dfbb4353d9962371ebc48d694155aca1d00a2618b68b2207e4e6';
 
-/* ---------------- setup (run once from the editor) ---------------- */
+function props_() { return PropertiesService.getScriptProperties(); }
+
+/* ---------------- setup (run once from the editor: it asks for permission) ---------------- */
 function setup() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  PropertiesService.getScriptProperties().setProperty('SS_ID', ss.getId());
-  sheet_(SHEET_ANSWERS, ANSWER_HEAD);
-  sheet_(SHEET_ROSTER, ['Email', 'Name']);
-  var st = sheet_(SHEET_SETTINGS, ['Setting', 'Value', 'Notes']);
-  if (st.getLastRow() < 2) {
-    st.getRange(2, 1, 2, 3).setValues([
-      ['Teacher PIN', String(Math.floor(1000 + Math.random() * 9000)), 'Needed on the dashboard only if it cannot recognise your account. Change it any time.'],
-      ['Poll seconds', 4, 'How often phones check for the next question (3 to 8).']
-    ]);
-  }
-  setState_({ mode: 'off', section: '', qid: '', open: false, revealed: false });
+  var f = folder_();
+  if (!props_().getProperty('STATE')) setState_({ mode: 'off', section: '', qid: '', open: false, revealed: false });
+  Logger.log('Setup done. Your LG sheets will appear in this Drive folder: ' + f.getUrl());
   return 'Setup done.';
 }
 
+function folder_() {
+  var id = props_().getProperty('FOLDER_ID');
+  if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {} }
+  var it = DriveApp.getFoldersByName(FOLDER_NAME), folder = it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER_NAME);
+  props_().setProperty('FOLDER_ID', folder.getId());
+  return folder;
+}
+
+/* ---------------- one Google Sheet per LG ---------------- */
+function activeId_() { return props_().getProperty('ACTIVE_DECK') || ''; }
+function lgName_(deck) {
+  var lg = String(deck.title || deck.id).split('·')[0].trim();
+  return (deck.course || 'Chem 3') + ' ' + lg;                      // e.g. "Chem 3 LG 3.3–3.6"
+}
+function lgSheetId_(deckId) {
+  var id = props_().getProperty('SS_' + deckId);
+  if (id) { try { if (!DriveApp.getFileById(id).isTrashed()) return id; } catch (e) {} }
+  return '';
+}
+function makeLgSheet_(deck) {
+  var ss = SpreadsheetApp.create(lgName_(deck));
+  DriveApp.getFileById(ss.getId()).moveTo(folder_());
+  var first = ss.getSheets()[0];
+  first.setName(SHEET_ANSWERS);
+  first.getRange(1, 1, 1, ANSWER_HEAD.length).setValues([ANSWER_HEAD]).setFontWeight('bold');
+  first.setFrozenRows(1);
+  props_().setProperty('SS_' + deck.id, ss.getId());
+  return ss.getId();
+}
+var SS_MEMO = null;
 function ss_() {
-  var id = PropertiesService.getScriptProperties().getProperty('SS_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  if (SS_MEMO) return SS_MEMO;
+  var id = activeId_() && lgSheetId_(activeId_());
+  if (!id) throw new Error('No lesson is open yet. Ask your teacher to open the dashboard.');
+  return (SS_MEMO = SpreadsheetApp.openById(id));
 }
 function sheet_(name, head) {
   var ss = ss_(), sh = ss.getSheetByName(name);
@@ -37,23 +68,53 @@ function sheet_(name, head) {
   }
   return sh;
 }
-function setting_(label, fallback) {
-  var sh = ss_().getSheetByName(SHEET_SETTINGS);
-  if (!sh || sh.getLastRow() < 2) return fallback;
-  var v = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
-  for (var i = 0; i < v.length; i++) if (String(v[i][0]).trim() === label) return v[i][1];
-  return fallback;
+
+/* the LG's questions are kept in a hidden tab of its sheet (and cached) */
+var DECK_MEMO = null;
+function activeDeck_() {
+  if (DECK_MEMO) return DECK_MEMO;
+  var id = activeId_();
+  if (!id) throw new Error('No lesson is open yet. Ask your teacher to open the dashboard.');
+  var c = CacheService.getScriptCache(), s = c.get('DECK_' + id);
+  if (!s) {
+    var sh = ss_().getSheetByName(SHEET_DECK);
+    if (!sh || sh.getLastRow() < 1) throw new Error('This lesson has no questions yet. Ask your teacher to open the dashboard.');
+    s = sh.getRange(1, 1, sh.getLastRow(), 1).getValues().map(function (r) { return String(r[0]).slice(1); }).join('');
+    try { c.put('DECK_' + id, s, 21600); } catch (e) {}
+  }
+  return (DECK_MEMO = JSON.parse(s));
+}
+function saveDeck_(upload) {
+  var deck = upload && upload.deck, qs = upload && upload.questions;
+  if (!deck || !/^[\w.\-]{1,60}$/.test(String(deck.id || '')) || !Array.isArray(qs) || !qs.length) throw new Error('The website sent no questions.');
+  var json = JSON.stringify({ deck: deck, questions: qs });
+  var hash = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, json, Utilities.Charset.UTF_8));
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var ssId = lgSheetId_(deck.id) || makeLgSheet_(deck);
+    if (props_().getProperty('HASH_' + deck.id) !== hash) {
+      var ss = SpreadsheetApp.openById(ssId), sh = ss.getSheetByName(SHEET_DECK) || ss.insertSheet(SHEET_DECK);
+      sh.clear();
+      var rows = [];
+      // each cell holds a piece; the leading ~ keeps Sheets from reading a piece as a formula or a number
+      for (var i = 0; i < json.length; i += 40000) rows.push(['~' + json.substr(i, 40000)]);
+      sh.getRange(1, 1, rows.length, 1).setNumberFormat('@').setValues(rows);
+      sh.hideSheet();
+      props_().setProperty('HASH_' + deck.id, hash);
+      CacheService.getScriptCache().remove('DECK_' + deck.id);
+    }
+    if (activeId_() !== deck.id) {
+      props_().setProperty('ACTIVE_DECK', deck.id);
+      setState_({ mode: 'off', section: getState_().section || '', qid: '', open: false, revealed: false });
+    }
+  } finally { lock.releaseLock(); }
+  SS_MEMO = null; DECK_MEMO = null;
 }
 
 /* ---------------- web app ---------------- */
 function doGet(e) {
-  var page = (e && e.parameter && e.parameter.page) === 'teacher' ? 'Teacher' : 'Student';
-  return HtmlService.createTemplateFromFile(page).evaluate()
-    .setTitle((DECK.course || 'Chem') + (page === 'Teacher' ? ' · class responses' : ' · answer along'))
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+  return ContentService.createTextOutput('Answer along server is running. Students and teacher: use https://ccbkierulf.github.io/chem/');
 }
-function include(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }
 
 /* JSON API for the GitHub Pages site (config.js > API_URL). Only these calls are allowed. */
 function doPost(e) {
@@ -88,7 +149,7 @@ function setState_(st) {
 }
 function publicState_() {
   var s = getState_();
-  return { mode: s.mode || 'off', qid: s.qid || '', open: !!s.open, revealed: !!s.revealed, ver: s.ver || 0, opened: s.opened || 0, poll: Number(setting_('Poll seconds', 4)) || 4 };
+  return { mode: s.mode || 'off', qid: s.qid || '', open: !!s.open, revealed: !!s.revealed, ver: s.ver || 0, opened: s.opened || 0, poll: POLL_SECONDS };
 }
 
 /* ---------------- who is this ---------------- */
@@ -119,7 +180,7 @@ function suggestName_(email) {
 
 /* ---------------- student calls ---------------- */
 function studentBoot(typedName) {
-  return { me: me_(typedName), state: publicState_(), outline: outline_(), deck: DECK };
+  return { me: me_(typedName), state: publicState_(), outline: outline_(), deck: activeDeck_().deck };
 }
 function setMyName(name) {
   var email = viewerEmail_();
@@ -140,10 +201,11 @@ function setMyName(name) {
 function getState() { return publicState_(); }
 
 function outline_() {
-  return QUESTIONS.map(function (q) { return { id: q.id, act: q.act, slide: q.slide, title: q.title }; });
+  return activeDeck_().questions.map(function (q) { return { id: q.id, act: q.act, slide: q.slide, title: q.title }; });
 }
 function findQ_(qid) {
-  for (var i = 0; i < QUESTIONS.length; i++) if (QUESTIONS[i].id === qid) return QUESTIONS[i];
+  var qs = activeDeck_().questions;
+  for (var i = 0; i < qs.length; i++) if (qs[i].id === qid) return qs[i];
   return null;
 }
 /* the question without its answers */
@@ -178,7 +240,7 @@ function getReview(typedName) {
       if (r[2] === 'review' && r[3] === me.key) mine[r[6]] = { correct: r[8], answer: r[7] };
     });
   }
-  return { mode: 'review', questions: QUESTIONS.map(studentQ_), mine: mine };
+  return { mode: 'review', questions: activeDeck_().questions.map(studentQ_), mine: mine };
 }
 
 /* grade one part; returns {correct: true|false|'', text, smiles} */
@@ -232,7 +294,7 @@ function submitAnswer(payload) {
     sheet_(SHEET_ANSWERS, ANSWER_HEAD).appendRow([new Date(), mode === 'live' ? (st.section || '') : 'review', mode, me.key, me.name,
       q.id, part.id, g.text, g.correct === '' ? '' : (g.correct ? 'TRUE' : 'FALSE'), g.smiles || '', detail]);
   } finally { lock.releaseLock(); }
-  CacheService.getScriptCache().remove('ROWS');
+  CacheService.getScriptCache().remove('ROWS_' + activeId_());
   var out = { ok: true, correct: g.correct };
   if (mode === 'review') out.key = answerKey_(q).filter(function (k) { return k.id === part.id; })[0];
   return out;
@@ -240,20 +302,21 @@ function submitAnswer(payload) {
 
 /* ---------------- teacher calls ---------------- */
 function isTeacher_(pin) {
-  var email = viewerEmail_(), owner = '';
-  try { owner = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (e) {}
-  if (email && owner && email === owner) return true;
-  var real = String(setting_('Teacher PIN', '') || '').trim();
-  return !!real && String(pin || '').trim() === real;
+  pin = String(pin || '').trim();
+  if (!pin) return false;
+  var d = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'answer-along:' + pin, Utilities.Charset.UTF_8);
+  var hex = d.map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+  return hex === TEACHER_PASSCODE_SHA256;
 }
-function guard_(pin) { if (!isTeacher_(pin)) throw new Error('PIN needed: open the Settings sheet to see the Teacher PIN.'); }
+function guard_(pin) { if (!isTeacher_(pin)) throw new Error('Wrong teacher passcode.'); }
 
-function teacherBoot(pin) {
+/* upload: {deck, questions} from the website; a new LG gets its own Google Sheet here */
+function teacherBoot(pin, upload) {
   if (!isTeacher_(pin)) return { needPin: true };
-  var st = getState_();
-  var url = '';
-  try { url = ScriptApp.getService().getUrl(); } catch (e) {}
-  return { state: st, deck: DECK, questions: QUESTIONS, sections: sections_(), rosterCount: Math.max(0, sheet_(SHEET_ROSTER).getLastRow() - 1), url: url };
+  if (upload) saveDeck_(upload);
+  var d = activeDeck_();
+  return { state: getState_(), deck: d.deck, questions: d.questions, sections: sections_(), url: '',
+    sheetUrl: ss_().getUrl(), sheetName: ss_().getName() };
 }
 function teacherSet(pin, patch) {
   guard_(pin);
@@ -266,7 +329,7 @@ function teacherSet(pin, patch) {
 }
 
 function rows_() {
-  var c = CacheService.getScriptCache(), cached = c.get('ROWS');
+  var c = CacheService.getScriptCache(), cached = c.get('ROWS_' + activeId_());
   if (cached) { try { return JSON.parse(cached); } catch (e) {} }
   var sh = ss_().getSheetByName(SHEET_ANSWERS);
   if (!sh || sh.getLastRow() < 2) return [];
@@ -276,7 +339,7 @@ function rows_() {
     return r;
   });
   var s = JSON.stringify(v);
-  if (s.length < 90000) c.put('ROWS', s, 3);
+  if (s.length < 90000) c.put('ROWS_' + activeId_(), s, 3);
   return v;
 }
 function sections_() {

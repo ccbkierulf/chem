@@ -32,6 +32,8 @@
         .then(function (r) { if (!r.ok) throw new Error('Server error ' + r.status); return r.json(); })
         .then(function (j) { if (!j.ok) throw new Error(j.error || 'Server error'); return j.value; });
     }) } };
+    // the dashboard sends this LG's questions to the server (which makes the LG's Google Sheet)
+    if (PAGE === 'teacher') document.write('<script src="assets/questions.js"><\/script>');
     return;
   }
 

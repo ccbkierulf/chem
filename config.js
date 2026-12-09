@@ -11,7 +11,7 @@
  */
 var API_URL = '';
 
-/* Teacher dashboard passcode (practice mode; in Live mode the dashboard asks for the Sheet's Teacher PIN).
+/* Teacher dashboard passcode (practice mode; in Live mode apps-script/Code.gs checks the same passcode).
  * Only a fingerprint (SHA-256 of "answer-along:" + passcode) is stored here, so the passcode itself
  * is not visible in this public file. To change it, ask Claude, or open teacher.html, press F12, and run
  *   AnswerAlong.hash('your new passcode')
