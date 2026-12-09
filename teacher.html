@@ -204,7 +204,39 @@ function summary() {
     clearTimeout(T.timer);
   }).catch(function (e) { alert(e.message); });
 }
-boot();
+/* passcode gate (practice mode; Live mode uses the Sheet's Teacher PIN instead) */
+window.AnswerAlong = {
+  hash: function (code) {
+    var data = new TextEncoder().encode('answer-along:' + String(code).trim());
+    return crypto.subtle.digest('SHA-256', data).then(function (buf) {
+      return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    });
+  }
+};
+function gate() {
+  var want = typeof TEACHER_PASSCODE_SHA256 === 'string' ? TEACHER_PASSCODE_SHA256.trim().toLowerCase() : '';
+  if (window.ANSWER_ALONG_MODE !== 'local' || !want || sessionStorage.getItem('aa_teacher_ok') === want) return boot();
+  document.getElementById('modeSeg').style.display = 'none';
+  document.getElementById('section').style.display = 'none';
+  app.innerHTML = '<div class="wrap"><form class="card" id="passForm"><h2 class="qtitle">Teacher dashboard</h2>' +
+    '<p class="muted">Type the teacher passcode to see the answer keys and results.</p>' +
+    '<input class="namebox" id="pass" type="password" inputmode="numeric" autocomplete="current-password" aria-label="passcode" autofocus>' +
+    '<p class="err" id="passErr" role="alert" style="min-height:1.2em;margin:6px 0 0"></p>' +
+    '<div class="row" style="margin-top:6px"><button class="btn" type="submit">Open dashboard</button><a class="btn ghost" href="index.html" style="text-decoration:none">‹ back</a></div></form></div>';
+  var box = document.getElementById('pass'), err = document.getElementById('passErr');
+  box.focus();
+  document.getElementById('passForm').onsubmit = function (ev) {
+    ev.preventDefault();
+    AnswerAlong.hash(box.value).then(function (h) {
+      if (h !== want) { err.textContent = 'Wrong passcode. Try again.'; box.select(); return; }
+      sessionStorage.setItem('aa_teacher_ok', want);
+      document.getElementById('modeSeg').style.display = '';
+      document.getElementById('section').style.display = '';
+      boot();
+    }).catch(function () { err.textContent = 'This browser cannot check the passcode (open the page over https).'; });
+  };
+}
+gate();
 </script>
 </body>
 </html>

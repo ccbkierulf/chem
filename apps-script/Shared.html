@@ -62,9 +62,15 @@
   .dots span.done { background:var(--green); } .dots span.miss { background:var(--red); } .dots span.cur { outline:2px solid var(--blue); }
   /* molecule editor */
   .ed { border:2px solid #D9D3C8; border-radius:14px; background:#fff; overflow:hidden; }
-  .ed-bar { display:flex; gap:4px; padding:6px; background:#F7F5F1; border-bottom:1px solid #E8E3DA; overflow-x:auto; }
-  .ed-bar button { min-width:40px; height:40px; border-radius:9px; border:2px solid transparent; background:#fff; font-weight:800; font-size:17px; display:flex; align-items:center; justify-content:center; padding:0 6px; }
+  .ed:focus { outline:none; } .ed:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+  .ed-bar { display:flex; flex-wrap:wrap; gap:4px; padding:5px 6px; background:#F7F5F1; border-bottom:1px solid #E8E3DA; }
+  .ed-sep { flex:1; }
+  .ed-bar.ed-els, .ed-bar.ed-tools { flex-wrap:nowrap; }
+  .ed-bar.ed-els button, .ed-bar.ed-tools button { flex:1 1 0; min-width:26px; padding:0 2px; }
+  .ed-bar button { min-width:38px; height:38px; color:#2B2B2B; cursor:pointer; border-radius:9px; border:2px solid transparent; background:#fff; font-weight:800; font-size:17px; display:flex; align-items:center; justify-content:center; padding:0 6px; }
   .ed-bar button.on { border-color:var(--blue); background:var(--sky); }
+  .ed-bar button:disabled { opacity:0.35; cursor:default; }
+  @media (hover:hover) { .ed-bar button:not(:disabled):not(.on):hover { border-color:#D9D3C8; } }
   .ed-canvas { width:100%; height:240px; display:block; touch-action:none; background:
       radial-gradient(circle, #E8E3DA 1px, transparent 1.3px) 0 0 / 22px 22px; }
   .ed-msg { font-size:13px; color:var(--light); padding:6px 10px; min-height:28px; }
@@ -426,7 +432,12 @@ var Draw = (function () {
   function body(mol, opt) {
     opt = opt || {};
     var info = analyse(mol), out = [];
-    var fs = 0.5, lw = opt.lw || 0.075;
+    var fs = 0.5, lw = opt.lw || 0.075, hlA = opt.hlAtoms || [];
+    if (opt.hlBond != null && mol.bonds[opt.hlBond]) {
+      var HA = mol.atoms[mol.bonds[opt.hlBond].a], HB = mol.atoms[mol.bonds[opt.hlBond].b];
+      out.push('<line x1="' + HA.x + '" y1="' + HA.y + '" x2="' + HB.x + '" y2="' + HB.y + '" stroke="#CFE3F7" stroke-width="0.36" stroke-linecap="round"/>');
+    }
+    hlA.forEach(function (i) { var a = mol.atoms[i]; if (a) out.push('<circle cx="' + a.x + '" cy="' + a.y + '" r="0.34" fill="#CFE3F7"/>'); });
     mol.bonds.forEach(function (b, bi) {
       var A = mol.atoms[b.a], B = mol.atoms[b.b];
       var dx = B.x - A.x, dy = B.y - A.y, d = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / d, uy = dy / d;
@@ -445,7 +456,7 @@ var Draw = (function () {
       if (opt.selected === i) out.push('<circle cx="' + a.x + '" cy="' + a.y + '" r="0.33" fill="#DCEAF5"/>');
       if (showLabel(a, inf)) {
         var p = labelParts(a, inf, mol), col = inf.bad ? '#B3261E' : (COL[a.el] || '#2B2B2B');
-        out.push('<circle cx="' + a.x + '" cy="' + a.y + '" r="0.27" fill="' + (opt.bg || '#FFFFFF') + '"/>');
+        out.push('<circle cx="' + a.x + '" cy="' + a.y + '" r="0.27" fill="' + (hlA.indexOf(i) >= 0 ? '#CFE3F7' : (opt.bg || '#FFFFFF')) + '"/>');
         var hsT = p.hs ? 'H' + (p.hs.length > 1 ? '<tspan font-size="' + (fs * 0.7) + '" dy="0.12">' + p.hs.substr(1) + '<\/tspan><tspan dy="-0.12"><\/tspan>' : '') : '';
         var csT = p.cs ? '<tspan font-size="' + (fs * 0.75) + '" dy="-0.2">' + p.cs + '<\/tspan>' : '';
         var main = esc(p.el), txt, anchor = 'middle', x = a.x;
@@ -475,28 +486,69 @@ var Draw = (function () {
     return '<svg role="img" aria-label="' + esc((opt && opt.label) || 'structure') + '" viewBox="' + (b.x0 - pad) + ' ' + (b.y0 - pad) + ' ' + w + ' ' + h + '" width="' + Math.round(w * scale) + '" height="' + Math.round(h * scale) + '" xmlns="http://www.w3.org/2000/svg">' + body(mol, opt) + '<\/svg>';
   }
 
-  /* ---------------- editor ---------------- */
+  /* ---------------- editor ----------------
+     Works like the common structure editors (Ketcher, ChemDraw, MarvinJS):
+     element + bond order to draw, chain, rings (on empty space, on an atom, or fused onto a bond),
+     move (drag atoms or whole molecules, drop an atom on another to join), charge +/-, swipe eraser,
+     undo/redo, hover highlight and keyboard shortcuts. */
   function Editor(host, opts) {
     opts = opts || {};
     var self = this;
-    var mol = { atoms: [], bonds: [] }, undo = [];
-    var el = 'C', tool = 'draw';
+    var mol = { atoms: [], bonds: [] }, undo = [], redo = [];
+    var el = 'C', bo = 1, tool = 'draw', hover = { a: -1, b: -1 };
+    var ELS = ['C', 'H', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I'];
+    var KEY_EL = { c: 'C', h: 'H', n: 'N', o: 'O', s: 'S', p: 'P', f: 'F', l: 'Cl', b: 'Br', i: 'I' };
+    var KEY_OF = { C: 'C', H: 'H', N: 'N', O: 'O', S: 'S', P: 'P', F: 'F', Cl: 'L', Br: 'B', I: 'I' };
+    var HINT = {
+      draw: 'Tap to place an atom. Drag from an atom to draw a bond. Tap a bond to change it.',
+      chain: 'Drag to draw a carbon chain. The number shows how many carbons.',
+      ring: 'Tap empty space or an atom to add the ring, or tap a bond to fuse it on.',
+      move: 'Drag an atom to move it, or a bond to move the whole molecule. Drop an atom on another to join them.',
+      plus: 'Tap an atom to raise its charge.',
+      minus: 'Tap an atom to lower its charge.',
+      erase: 'Tap or swipe over atoms and bonds to erase them.'
+    };
+    function I(inner) { return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '<\/svg>'; }
+    var ICON = {
+      b1: I('<line x1="3" y1="12" x2="21" y2="12"/>'),
+      b2: I('<line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/>'),
+      b3: I('<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>'),
+      chain: I('<polyline points="2,16 7,8 12,16 17,8 22,16"/>'),
+      move: I('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
+      plus: I('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>'),
+      minus: I('<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'),
+      erase: I('<path d="M7 20h13"/><path d="M4.5 13.5l8-8a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L11 19H7.5l-3-3a1.8 1.8 0 0 1 0-2.5z"/><path d="M9 9l6 6"/>'),
+      undo: I('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
+      redo: I('<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>'),
+      clear: I('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>')
+    };
+    function btn(attr, title, inner, style) { return '<button type="button" ' + attr + ' title="' + title + '" aria-label="' + title + '"' + (style ? ' style="' + style + '"' : '') + '>' + inner + '<\/button>'; }
     host.innerHTML =
-      '<div class="ed">' +
-      '<div class="ed-bar ed-els">' + ['C', 'O', 'N', 'H', 'Cl', 'Br', 'I'].map(function (e) { return '<button type="button" data-el="' + e + '" style="color:' + (COL[e] || '#2B2B2B') + '">' + e + '<\/button>'; }).join('') + '<\/div>' +
+      '<div class="ed" tabindex="0" aria-label="molecule editor">' +
+      '<div class="ed-bar ed-els">' + ELS.map(function (e) { return btn('data-el="' + e + '"', e + ' (key ' + KEY_OF[e] + ')', e, 'color:' + (COL[e] || '#2B2B2B')); }).join('') + '<\/div>' +
       '<div class="ed-bar ed-tools">' +
-      '<button type="button" data-tool="ring6a" title="benzene ring">' + svg(ringPreview(6, true), 26, 26, { lw: 0.12 }) + '<\/button>' +
-      '<button type="button" data-tool="ring6" title="6-ring">' + svg(ringPreview(6, false), 26, 26, { lw: 0.12 }) + '<\/button>' +
-      '<button type="button" data-tool="ring5" title="5-ring">' + svg(ringPreview(5, false), 26, 26, { lw: 0.12 }) + '<\/button>' +
-      '<button type="button" data-tool="charge" title="charge">±<\/button>' +
-      '<button type="button" data-tool="erase" title="eraser">⌫<\/button>' +
-      '<button type="button" data-act="undo" title="undo">↶<\/button>' +
-      '<button type="button" data-act="clear" title="clear">✕<\/button>' +
+      btn('data-bo="1"', 'single bond (key 1)', ICON.b1) + btn('data-bo="2"', 'double bond (key 2)', ICON.b2) + btn('data-bo="3"', 'triple bond (key 3)', ICON.b3) +
+      btn('data-tool="chain"', 'carbon chain (key T)', ICON.chain) +
+      btn('data-tool="ring6a"', 'benzene ring (key R)', svg(ringPreview(6, true), 24, 24, { lw: 0.12 })) +
+      btn('data-tool="ring6"', 'cyclohexane ring', svg(ringPreview(6, false), 24, 24, { lw: 0.12 })) +
+      btn('data-tool="ring5"', 'cyclopentane ring', svg(ringPreview(5, false), 24, 24, { lw: 0.12 })) +
+      btn('data-tool="ring4"', 'cyclobutane ring', svg(ringPreview(4, false), 22, 22, { lw: 0.12 })) +
+      btn('data-tool="ring3"', 'cyclopropane ring', svg(ringPreview(3, false), 22, 22, { lw: 0.12 })) +
+      '<\/div>' +
+      '<div class="ed-bar ed-acts">' +
+      btn('data-tool="move"', 'move (key M)', ICON.move) +
+      btn('data-tool="plus"', 'charge + (key +)', ICON.plus) +
+      btn('data-tool="minus"', 'charge − (key −)', ICON.minus) +
+      btn('data-tool="erase"', 'eraser (key E, or Delete over an atom)', ICON.erase) +
+      '<span class="ed-sep"><\/span>' +
+      btn('data-act="undo"', 'undo (Ctrl+Z)', ICON.undo) +
+      btn('data-act="redo"', 'redo (Ctrl+Y)', ICON.redo) +
+      btn('data-act="clear"', 'clear all', ICON.clear) +
       '<\/div>' +
       '<svg class="ed-canvas" xmlns="http://www.w3.org/2000/svg"><\/svg>' +
-      '<div class="ed-msg"><\/div>' +
+      '<div class="ed-msg" aria-live="polite"><\/div>' +
       '<\/div>';
-    var canvas = host.querySelector('.ed-canvas'), msg = host.querySelector('.ed-msg');
+    var box = host.querySelector('.ed'), canvas = host.querySelector('.ed-canvas'), msg = host.querySelector('.ed-msg');
     var view = { x: -4, y: -2.6, w: 8, h: 5.2 };
 
     function ringPreview(n, arom) {
@@ -505,10 +557,23 @@ var Draw = (function () {
       for (k = 0; k < n; k++) m.bonds.push({ a: k, b: (k + 1) % n, o: arom && k % 2 === 0 ? 2 : 1 });
       return m;
     }
-    function snapshot() { undo.push(JSON.stringify(mol)); if (undo.length > 60) undo.shift(); }
+    function kind() { return tool.indexOf('ring') === 0 ? 'ring' : tool; }
+    function commit(before) {
+      if (before === JSON.stringify(mol)) return false;
+      undo.push(before); if (undo.length > 80) undo.shift();
+      redo = [];
+      return true;
+    }
+    function doUndo() { if (!undo.length) return; redo.push(JSON.stringify(mol)); mol = JSON.parse(undo.pop()); hover = { a: -1, b: -1 }; render(); }
+    function doRedo() { if (!redo.length) return; undo.push(JSON.stringify(mol)); mol = JSON.parse(redo.pop()); hover = { a: -1, b: -1 }; render(); }
+    function setTool(t) { tool = t; setButtons(); render(); }
     function setButtons() {
       host.querySelectorAll('[data-el]').forEach(function (b) { b.classList.toggle('on', tool === 'draw' && b.getAttribute('data-el') === el); });
+      host.querySelectorAll('[data-bo]').forEach(function (b) { b.classList.toggle('on', tool === 'draw' && +b.getAttribute('data-bo') === bo); });
       host.querySelectorAll('[data-tool]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-tool') === tool); });
+      host.querySelector('[data-act="undo"]').disabled = !undo.length;
+      host.querySelector('[data-act="redo"]').disabled = !redo.length;
+      host.querySelector('[data-act="clear"]').disabled = !mol.atoms.length;
     }
     function fitView() {
       var W = canvas.clientWidth || 320, H = canvas.clientHeight || 220;
@@ -527,12 +592,20 @@ var Draw = (function () {
       canvas.setAttribute('viewBox', view.x + ' ' + view.y + ' ' + view.w + ' ' + view.h);
     }
     var preview = '';
+    function draw() {
+      var ha = [], hb = null;
+      if (drag) ha = drag.hl || [];
+      else if (hover.a >= 0) ha = [hover.a];
+      else if (hover.b >= 0) hb = hover.b;
+      canvas.innerHTML = body(mol, { dots: true, hlAtoms: ha, hlBond: hb }) + preview;
+    }
     function render() {
       fitView();
-      canvas.innerHTML = body(mol, { hitAtoms: true, hitBonds: true, dots: true }) + preview;
+      draw();
       var info = analyse(mol), bad = info.filter(function (x) { return x.bad; }).length;
-      msg.textContent = bad ? 'An atom in red has too many bonds.' : (mol.atoms.length ? '' : 'Tap to place an atom. Drag from an atom to draw a bond. Tap a bond to make it double or triple.');
+      msg.textContent = bad ? 'An atom in red has too many bonds.' : (!mol.atoms.length || tool !== 'draw' ? HINT[kind()] : '');
       msg.className = 'ed-msg' + (bad ? ' warn' : '');
+      setButtons();
       if (opts.onChange) opts.onChange();
     }
     function pt(ev) {
@@ -541,13 +614,13 @@ var Draw = (function () {
     }
     function nearestAtom(p, maxd, skip) {
       var best = -1, bd = maxd;
-      mol.atoms.forEach(function (a, i) { if (i === skip) return; var d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = i; } });
+      mol.atoms.forEach(function (a, i) { if (i === skip || (skip && skip.indexOf && skip.indexOf(i) >= 0)) return; var d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = i; } });
       return best;
     }
     function nearestBond(p, maxd) {
       var best = -1, bd = maxd;
       mol.bonds.forEach(function (b, i) {
-        var A = mol.atoms[b.a], B = mol.atoms[b.b], dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy;
+        var A = mol.atoms[b.a], B = mol.atoms[b.b], dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1;
         var t = Math.max(0, Math.min(1, ((p.x - A.x) * dx + (p.y - A.y) * dy) / L2));
         var d = Math.hypot(A.x + t * dx - p.x, A.y + t * dy - p.y);
         if (d < bd && t > 0.15 && t < 0.85) { bd = d; best = i; }
@@ -556,6 +629,12 @@ var Draw = (function () {
     }
     function neighbours(i) { var r = []; mol.bonds.forEach(function (b) { if (b.a === i) r.push(b.b); if (b.b === i) r.push(b.a); }); return r; }
     function hasBond(i, j) { return mol.bonds.some(function (b) { return (b.a === i && b.b === j) || (b.a === j && b.b === i); }); }
+    function hasMulti(i) { return mol.bonds.some(function (b) { return (b.a === i || b.b === i) && b.o > 1; }); }
+    function fragment(i) {
+      var seen = {}, out = [i], k = 0; seen[i] = true;
+      while (k < out.length) neighbours(out[k++]).forEach(function (j) { if (!seen[j]) { seen[j] = true; out.push(j); } });
+      return out;
+    }
     function freeAngle(i) {
       var a = mol.atoms[i], nb = neighbours(i).map(function (j) { return Math.atan2(mol.atoms[j].y - a.y, mol.atoms[j].x - a.x); });
       if (!nb.length) return -Math.PI / 6;
@@ -575,10 +654,10 @@ var Draw = (function () {
       return best;
     }
     function addAtom(x, y, e) { mol.atoms.push({ el: e || 'C', x: x, y: y, chg: 0 }); return mol.atoms.length - 1; }
-    function bondTo(i, x, y, e) {
+    function bondTo(i, x, y, e, o) {
       var j = nearestAtom({ x: x, y: y }, 0.32, i);
       if (j < 0) j = addAtom(x, y, e);
-      if (j !== i && !hasBond(i, j)) mol.bonds.push({ a: i, b: j, o: 1 });
+      if (j !== i && !hasBond(i, j)) mol.bonds.push({ a: i, b: j, o: o || 1 });
       return j;
     }
     function snapEnd(a, p) {
@@ -587,6 +666,22 @@ var Draw = (function () {
       var x = a.x + Math.cos(ang), y = a.y + Math.sin(ang);
       var j = nearestAtom(p, 0.4, -1);
       return j >= 0 ? { x: mol.atoms[j].x, y: mol.atoms[j].y, j: j } : { x: x, y: y, j: -1 };
+    }
+    function chainPoints(a, p) {
+      var dx = p.x - a.x, dy = p.y - a.y, L = Math.hypot(dx, dy), step = Math.PI / 6;
+      var ang = Math.round(Math.atan2(dy, dx) / step) * step, ux = Math.cos(ang), uy = Math.sin(ang), nx = -uy, ny = ux;
+      if (ny > 1e-9 || (Math.abs(ny) <= 1e-9 && nx < 0)) { nx = -nx; ny = -ny; } // first bend goes up
+      var n = Math.max(1, Math.min(24, Math.round(L / 0.866))), pts = [];
+      for (var k = 1; k <= n; k++) pts.push({ x: a.x + ux * 0.866 * k + (k % 2 ? nx * 0.5 : 0), y: a.y + uy * 0.866 * k + (k % 2 ? ny * 0.5 : 0) });
+      return pts;
+    }
+    // ring bonds; benzene gets alternating double bonds wherever both atoms are still free
+    function closeRing(ids, arom) {
+      for (var k = 0; k < ids.length; k++) {
+        var i1 = ids[k], i2 = ids[(k + 1) % ids.length];
+        if (i1 === i2 || hasBond(i1, i2)) continue;
+        mol.bonds.push({ a: i1, b: i2, o: arom && !hasMulti(i1) && !hasMulti(i2) ? 2 : 1 });
+      }
     }
     function placeRing(n, arom, p, atomIdx) {
       var r = 1 / (2 * Math.sin(Math.PI / n)), cx, cy, start, ids = [];
@@ -600,78 +695,173 @@ var Draw = (function () {
         var j = nearestAtom({ x: x, y: y }, 0.3, -1);
         ids.push(j >= 0 ? j : addAtom(x, y, 'C'));
       }
-      for (k = 0; k < n; k++) {
-        var i1 = ids[k], i2 = ids[(k + 1) % n];
-        if (!hasBond(i1, i2)) mol.bonds.push({ a: i1, b: i2, o: arom && k % 2 === 1 ? 2 : 1 });
+      closeRing(ids, arom);
+    }
+    function fuseRing(n, arom, bi) {
+      var b = mol.bonds[bi], A = mol.atoms[b.a], B = mol.atoms[b.b];
+      var mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2, L = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+      var nx = -(B.y - A.y) / L, ny = (B.x - A.x) / L, side = 0;
+      neighbours(b.a).concat(neighbours(b.b)).forEach(function (j) {
+        if (j === b.a || j === b.b) return;
+        side += (mol.atoms[j].x - mx) * nx + (mol.atoms[j].y - my) * ny;
+      });
+      if (side > 0) { nx = -nx; ny = -ny; } // build on the emptier side
+      var apo = L / (2 * Math.tan(Math.PI / n)), r = L / (2 * Math.sin(Math.PI / n));
+      var cx = mx + nx * apo, cy = my + ny * apo;
+      var a0 = Math.atan2(A.y - cy, A.x - cx), a1 = Math.atan2(B.y - cy, B.x - cx);
+      var dir = ((a1 - a0 + 3 * Math.PI) % (2 * Math.PI)) - Math.PI > 0 ? 1 : -1, ids = [b.a, b.b];
+      for (var k = 2; k < n; k++) {
+        var t = a0 + dir * 2 * Math.PI * k / n, x = cx + r * Math.cos(t), y = cy + r * Math.sin(t);
+        var j = nearestAtom({ x: x, y: y }, 0.3, -1);
+        ids.push(j >= 0 ? j : addAtom(x, y, 'C'));
       }
+      closeRing(ids, arom);
     }
     function eraseAtom(i) {
       mol.bonds = mol.bonds.filter(function (b) { return b.a !== i && b.b !== i; })
         .map(function (b) { return { a: b.a > i ? b.a - 1 : b.a, b: b.b > i ? b.b - 1 : b.b, o: b.o }; });
       mol.atoms.splice(i, 1);
     }
-    function cleanup() { // remove isolated carbons left by erasing bonds? keep: students may want them
+    function eraseAt(p) {
+      var ai = nearestAtom(p, 0.38, -1);
+      if (ai >= 0) { eraseAtom(ai); return true; }
+      var bi = nearestBond(p, 0.25);
+      if (bi >= 0) { mol.bonds.splice(bi, 1); return true; }
+      return false;
     }
+    // join atom `from` into atom `into` (bonds move over; doubles kept)
+    function mergeAtoms(from, into) {
+      var seen = {};
+      mol.bonds = mol.bonds.map(function (b) { return { a: b.a === from ? into : b.a, b: b.b === from ? into : b.b, o: b.o }; })
+        .filter(function (b) { return b.a !== b.b; })
+        .sort(function (x, y) { return y.o - x.o; })
+        .filter(function (b) { var k = Math.min(b.a, b.b) + '-' + Math.max(b.a, b.b); if (seen[k]) return false; seen[k] = true; return true; });
+      eraseAtom(from);
+    }
+    function charge(i, d) { var a = mol.atoms[i]; a.chg = Math.max(-3, Math.min(3, (a.chg || 0) + d)); }
 
     var drag = null;
     canvas.addEventListener('pointerdown', function (ev) {
+      if (ev.button > 0) return;
       ev.preventDefault();
+      try { box.focus({ preventScroll: true }); } catch (e) {}
       canvas.setPointerCapture(ev.pointerId);
       var p = pt(ev), ai = nearestAtom(p, 0.38, -1), bi = ai < 0 ? nearestBond(p, 0.25) : -1;
-      drag = { p0: p, ai: ai, bi: bi, moved: false };
+      drag = { p0: p, last: p, ai: ai, bi: bi, moved: false, before: JSON.stringify(mol), hl: ai >= 0 ? [ai] : [] };
+      hover = { a: -1, b: -1 };
+      if (tool === 'erase') { eraseAt(p); drag.hl = []; }
+      if (tool === 'move') drag.set = ai >= 0 ? [ai] : (bi >= 0 ? fragment(mol.bonds[bi].a) : mol.atoms.map(function (a, i) { return i; }));
+      draw();
     });
     canvas.addEventListener('pointermove', function (ev) {
-      if (!drag) return;
       var p = pt(ev);
-      if (Math.hypot(p.x - drag.p0.x, p.y - drag.p0.y) > 0.35) drag.moved = true;
-      if (drag.moved && tool === 'draw') {
-        var from = drag.ai >= 0 ? mol.atoms[drag.ai] : drag.p0, end = snapEnd(from, p);
-        preview = '<line x1="' + from.x + '" y1="' + from.y + '" x2="' + end.x + '" y2="' + end.y + '" stroke="#2456A6" stroke-width="0.07" stroke-dasharray="0.15 0.1"/>';
-        canvas.innerHTML = body(mol, { hitAtoms: true, hitBonds: true, dots: true }) + preview;
+      if (!drag) {
+        if (ev.pointerType !== 'mouse') return;
+        var a = nearestAtom(p, 0.38, -1), b = a < 0 ? nearestBond(p, 0.25) : -1;
+        if (a !== hover.a || b !== hover.b) { hover = { a: a, b: b }; draw(); }
+        return;
+      }
+      if (!drag.moved && Math.hypot(p.x - drag.p0.x, p.y - drag.p0.y) > 0.3) drag.moved = true;
+      if (!drag.moved) return;
+      if (tool === 'erase') { if (eraseAt(p)) draw(); return; }
+      if (tool === 'move') {
+        var dx = p.x - drag.last.x, dy = p.y - drag.last.y;
+        drag.set.forEach(function (i) { mol.atoms[i].x += dx; mol.atoms[i].y += dy; });
+        drag.last = p; drag.hl = drag.set.slice();
+        if (drag.set.length === 1) { var t = nearestAtom(mol.atoms[drag.set[0]], 0.32, drag.set[0]); if (t >= 0) drag.hl.push(t); }
+        draw(); return;
+      }
+      var from = drag.ai >= 0 ? mol.atoms[drag.ai] : drag.p0;
+      if (tool === 'draw') {
+        var end = snapEnd(from, p);
+        preview = '<line x1="' + from.x + '" y1="' + from.y + '" x2="' + end.x + '" y2="' + end.y + '" stroke="#2456A6" stroke-width="' + (0.06 + 0.04 * (bo - 1)) + '" stroke-dasharray="0.15 0.1"/>';
+        drag.hl = (drag.ai >= 0 ? [drag.ai] : []).concat(end.j >= 0 ? [end.j] : []);
+        draw();
+      } else if (tool === 'chain') {
+        var pts = [from].concat(chainPoints(from, p)), last = pts[pts.length - 1];
+        preview = '<polyline points="' + pts.map(function (q) { return q.x.toFixed(3) + ',' + q.y.toFixed(3); }).join(' ') + '" fill="none" stroke="#2456A6" stroke-width="0.07" stroke-dasharray="0.15 0.1" stroke-linejoin="round"/>' +
+          '<text x="' + (last.x + 0.3) + '" y="' + (last.y - 0.3) + '" font-size="0.42" font-family="Inter, Arial, sans-serif" font-weight="700" fill="#2456A6">' + pts.length + ' C<\/text>';
+        draw();
       }
     });
+    canvas.addEventListener('pointerleave', function () { if (!drag && (hover.a >= 0 || hover.b >= 0)) { hover = { a: -1, b: -1 }; draw(); } });
     function finish(ev) {
       if (!drag) return;
       var d = drag; drag = null; preview = '';
-      var p = pt(ev);
-      snapshot();
-      var changed = true;
-      if (tool === 'erase') {
-        if (d.ai >= 0) eraseAtom(d.ai); else if (d.bi >= 0) mol.bonds.splice(d.bi, 1); else changed = false;
-      } else if (tool === 'charge') {
-        if (d.ai >= 0) { var a = mol.atoms[d.ai]; a.chg = a.chg === 0 ? -1 : (a.chg === -1 ? 1 : 0); } else changed = false;
-      } else if (tool.indexOf('ring') === 0) {
-        placeRing(tool === 'ring5' ? 5 : 6, tool === 'ring6a', d.p0, d.ai);
+      var p = pt(ev), k = kind();
+      if (k === 'erase') {
+        // already erased while the pointer moved
+      } else if (k === 'move') {
+        if (d.moved && d.set.length === 1) { var t = nearestAtom(mol.atoms[d.set[0]], 0.32, d.set[0]); if (t >= 0) mergeAtoms(d.set[0], t); }
+      } else if (k === 'plus' || k === 'minus') {
+        if (d.ai >= 0) charge(d.ai, k === 'plus' ? 1 : -1);
+      } else if (k === 'ring') {
+        var n = parseInt(tool.slice(4), 10), arom = /a$/.test(tool);
+        if (d.ai >= 0) placeRing(n, arom, d.p0, d.ai);
+        else if (d.bi >= 0) fuseRing(n, arom, d.bi);
+        else placeRing(n, arom, d.p0, -1);
+      } else if (k === 'chain') {
+        var s = d.ai >= 0 ? d.ai : addAtom(d.p0.x, d.p0.y, 'C');
+        if (d.moved) chainPoints(mol.atoms[s], p).forEach(function (q) { s = bondTo(s, q.x, q.y, 'C', 1); });
+        else if (d.ai >= 0) { var an = freeAngle(s), A0 = mol.atoms[s]; bondTo(s, A0.x + Math.cos(an), A0.y + Math.sin(an), 'C', 1); }
       } else if (d.moved) {
         var start = d.ai;
         if (start < 0) start = addAtom(d.p0.x, d.p0.y, el);
         var end = snapEnd(mol.atoms[start], p);
-        if (end.j >= 0 && end.j !== start) { if (!hasBond(start, end.j)) mol.bonds.push({ a: start, b: end.j, o: 1 }); }
-        else if (end.j !== start) bondTo(start, end.x, end.y, el);
+        if (end.j >= 0 && end.j !== start) { if (!hasBond(start, end.j)) mol.bonds.push({ a: start, b: end.j, o: bo }); }
+        else if (end.j !== start) bondTo(start, end.x, end.y, el, bo);
       } else if (d.ai >= 0) {
         var at = mol.atoms[d.ai];
         if (at.el !== el) at.el = el;
-        else { var ang = freeAngle(d.ai); bondTo(d.ai, at.x + Math.cos(ang), at.y + Math.sin(ang), 'C'); }
+        else { var ang = freeAngle(d.ai); bondTo(d.ai, at.x + Math.cos(ang), at.y + Math.sin(ang), 'C', bo); }
       } else if (d.bi >= 0) {
-        var b = mol.bonds[d.bi]; b.o = b.o === 3 ? 1 : b.o + 1;
+        var b = mol.bonds[d.bi];
+        b.o = bo === 1 ? (b.o === 3 ? 1 : b.o + 1) : (b.o === bo ? 1 : bo);
       } else {
         addAtom(d.p0.x, d.p0.y, el);
       }
-      if (!changed) undo.pop();
+      commit(d.before);
       render();
     }
     canvas.addEventListener('pointerup', finish);
-    canvas.addEventListener('pointercancel', function () { drag = null; preview = ''; render(); });
-    host.querySelectorAll('[data-el]').forEach(function (b) { b.addEventListener('click', function () { el = b.getAttribute('data-el'); tool = 'draw'; setButtons(); }); });
-    host.querySelectorAll('[data-tool]').forEach(function (b) { b.addEventListener('click', function () { var t = b.getAttribute('data-tool'); tool = tool === t ? 'draw' : t; setButtons(); }); });
-    host.querySelector('[data-act="undo"]').addEventListener('click', function () { if (undo.length) { mol = JSON.parse(undo.pop()); render(); } });
-    host.querySelector('[data-act="clear"]').addEventListener('click', function () { if (mol.atoms.length) { snapshot(); mol = { atoms: [], bonds: [] }; render(); } });
+    canvas.addEventListener('pointercancel', function () { if (drag) { var b = drag.before; drag = null; preview = ''; commit(b); render(); } });
+
+    // keyboard: over an atom or bond the key acts on it, otherwise it picks the tool
+    box.addEventListener('keydown', function (ev) {
+      var k = ev.key, mod = ev.ctrlKey || ev.metaKey, a = hover.a, b = hover.b, before = JSON.stringify(mol), used = true;
+      if (mod && /^[zZ]$/.test(k)) { if (ev.shiftKey) doRedo(); else doUndo(); }
+      else if (mod && /^[yY]$/.test(k)) doRedo();
+      else if (mod || ev.altKey) return;
+      else if (k === 'Delete' || k === 'Backspace') {
+        if (a >= 0) eraseAtom(a); else if (b >= 0) mol.bonds.splice(b, 1); else setTool('erase');
+        hover = { a: -1, b: -1 };
+      }
+      else if (k === 'Escape') setTool('draw');
+      else if (k === '1' || k === '2' || k === '3') { if (b >= 0) mol.bonds[b].o = +k; else { bo = +k; setTool('draw'); } }
+      else if (k === '+' || k === '=') { if (a >= 0) charge(a, 1); else setTool('plus'); }
+      else if (k === '-' || k === '_') { if (a >= 0) charge(a, -1); else setTool('minus'); }
+      else if (k === 'e' || k === 'E') setTool('erase');
+      else if (k === 'm' || k === 'M') setTool('move');
+      else if (k === 't' || k === 'T') setTool('chain');
+      else if (k === 'r' || k === 'R') setTool('ring6a');
+      else if (KEY_EL[k.toLowerCase()]) { var e = KEY_EL[k.toLowerCase()]; if (a >= 0) mol.atoms[a].el = e; else { el = e; setTool('draw'); } }
+      else used = false;
+      if (!used) return;
+      ev.preventDefault();
+      if (commit(before)) render();
+    });
+    host.querySelectorAll('[data-el]').forEach(function (b) { b.addEventListener('click', function () { el = b.getAttribute('data-el'); setTool('draw'); }); });
+    host.querySelectorAll('[data-bo]').forEach(function (b) { b.addEventListener('click', function () { bo = +b.getAttribute('data-bo'); setTool('draw'); }); });
+    host.querySelectorAll('[data-tool]').forEach(function (b) { b.addEventListener('click', function () { var t = b.getAttribute('data-tool'); setTool(tool === t ? 'draw' : t); }); });
+    host.querySelector('[data-act="undo"]').addEventListener('click', doUndo);
+    host.querySelector('[data-act="redo"]').addEventListener('click', doRedo);
+    host.querySelector('[data-act="clear"]').addEventListener('click', function () { if (mol.atoms.length) { var before = JSON.stringify(mol); mol = { atoms: [], bonds: [] }; commit(before); render(); } });
     setButtons();
     setTimeout(render, 0);
-    window.addEventListener('resize', function () { render(); });
+    window.addEventListener('resize', function () { if (host.isConnected) render(); });
 
     self.getMol = function () { return JSON.parse(JSON.stringify(mol)); };
-    self.setMol = function (m) { mol = JSON.parse(JSON.stringify(m || { atoms: [], bonds: [] })); undo = []; render(); };
+    self.setMol = function (m) { mol = JSON.parse(JSON.stringify(m || { atoms: [], bonds: [] })); undo = []; redo = []; render(); };
     self.isEmpty = function () { return !mol.atoms.length; };
     self.hasProblems = function () { return analyse(mol).some(function (x) { return x.bad; }); };
     self.smiles = function () { return Chem.toSmiles(Chem.fromDrawing(mol)); };
@@ -679,5 +869,6 @@ var Draw = (function () {
 
   return { svg: svg, Editor: Editor, analyse: analyse, esc: esc };
 })();
+
 
 </script>

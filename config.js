@@ -10,3 +10,10 @@
  *   e.g. API_URL = 'https://script.google.com/macros/s/AKfy.../exec';
  */
 var API_URL = '';
+
+/* Teacher dashboard passcode (practice mode; in Live mode the dashboard asks for the Sheet's Teacher PIN).
+ * Only a fingerprint (SHA-256 of "answer-along:" + passcode) is stored here, so the passcode itself
+ * is not visible in this public file. To change it, ask Claude, or open teacher.html, press F12, and run
+ *   AnswerAlong.hash('your new passcode')
+ * then paste the result between the quotes. Leave it empty to remove the passcode. */
+var TEACHER_PASSCODE_SHA256 = 'e91e51922438dfbb4353d9962371ebc48d694155aca1d00a2618b68b2207e4e6';

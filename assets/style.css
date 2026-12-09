@@ -59,9 +59,15 @@
   .dots span.done { background:var(--green); } .dots span.miss { background:var(--red); } .dots span.cur { outline:2px solid var(--blue); }
   /* molecule editor */
   .ed { border:2px solid #D9D3C8; border-radius:14px; background:#fff; overflow:hidden; }
-  .ed-bar { display:flex; gap:4px; padding:6px; background:#F7F5F1; border-bottom:1px solid #E8E3DA; overflow-x:auto; }
-  .ed-bar button { min-width:40px; height:40px; border-radius:9px; border:2px solid transparent; background:#fff; font-weight:800; font-size:17px; display:flex; align-items:center; justify-content:center; padding:0 6px; }
+  .ed:focus { outline:none; } .ed:focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+  .ed-bar { display:flex; flex-wrap:wrap; gap:4px; padding:5px 6px; background:#F7F5F1; border-bottom:1px solid #E8E3DA; }
+  .ed-sep { flex:1; }
+  .ed-bar.ed-els, .ed-bar.ed-tools { flex-wrap:nowrap; }
+  .ed-bar.ed-els button, .ed-bar.ed-tools button { flex:1 1 0; min-width:26px; padding:0 2px; }
+  .ed-bar button { min-width:38px; height:38px; color:#2B2B2B; cursor:pointer; border-radius:9px; border:2px solid transparent; background:#fff; font-weight:800; font-size:17px; display:flex; align-items:center; justify-content:center; padding:0 6px; }
   .ed-bar button.on { border-color:var(--blue); background:var(--sky); }
+  .ed-bar button:disabled { opacity:0.35; cursor:default; }
+  @media (hover:hover) { .ed-bar button:not(:disabled):not(.on):hover { border-color:#D9D3C8; } }
   .ed-canvas { width:100%; height:240px; display:block; touch-action:none; background:
       radial-gradient(circle, #E8E3DA 1px, transparent 1.3px) 0 0 / 22px 22px; }
   .ed-msg { font-size:13px; color:var(--light); padding:6px 10px; min-height:28px; }
