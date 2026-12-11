@@ -40,7 +40,7 @@ function showError(e) { app.innerHTML = '<div class="card"><p class="err">Someth
 function showName() {
   var email = S.me.email;
   app.innerHTML = '<div class="card"><h2 class="qtitle">Hi! What’s your name?</h2>' +
-    (email ? '<p class="muted">Signed in as ' + esc(email) + '. Type your name as Sir Claude has it in class.</p>' :
+    (email ? '<p class="muted">Signed in as ' + esc(email) + '. Type your name as it is on the class list.</p>' :
              '<p class="muted">You aren’t signed in with your school account, so type your full name. Your answers are saved under it.</p>') +
     '<input class="namebox" id="nm" autocomplete="name" placeholder="Full name" value="' + esc(email ? S.me.suggest || '' : S.typed) + '">' +
     '<div class="row" style="margin-top:12px"><button class="btn" id="go">Continue</button><span class="status" id="nmst"></span></div></div>';
@@ -69,10 +69,10 @@ function route(first, old) {
   var st = S.state;
   if (st.mode === 'live') {
     S.review = null;
-    if (!st.qid) return waiting('Waiting for Sir Claude to open a question…');
+    if (!st.qid) return waiting('Waiting for the operator to open a question…');
     var changedQ = !S.q || S.q.id !== st.qid || !old || old.opened !== st.opened;
     if (changedQ || (st.revealed && !S.key)) {
-      call('getQuestion', st.qid).then(function (r) { S.q = r.q; S.key = r.key || null; renderLive(changedQ); }).catch(function () { waiting('Waiting for Sir Claude to open a question…'); });
+      call('getQuestion', st.qid).then(function (r) { S.q = r.q; S.key = r.key || null; renderLive(changedQ); }).catch(function () { waiting('Waiting for the operator to open a question…'); });
     } else renderLive(false);
   } else if (st.mode === 'review') {
     S.q = null; S.key = null;
@@ -81,7 +81,7 @@ function route(first, old) {
     }
   } else {
     S.q = null; S.key = null; S.review = null;
-    waiting('Nothing is open right now.', 'When Sir Claude opens an activity, it will appear here by itself.');
+    waiting('Nothing is open right now.', 'When the operator opens an activity, it will appear here by itself.');
   }
 }
 function waiting(t, sub) {
@@ -98,7 +98,7 @@ function renderLive(fresh) {
   var q = S.q, st = S.state;
   if (fresh) { S.editors = {}; S.drafts = {}; } else keepDrafts();
   var html = '<div class="card"><span class="kicker">act ' + q.act + ' · ' + esc(q.slide) + '</span><div class="qtitle">' + esc(q.title) + '</div>';
-  html += st.revealed ? '<div class="verdict info">Answers revealed.</div>' : (st.open ? '<p class="muted">Send each part. You can change an answer until Sir Claude closes the question.</p>' : '<div class="verdict info">Answers are closed for now.</div>');
+  html += st.revealed ? '<div class="verdict info">Answers revealed.</div>' : (st.open ? '<p class="muted">Send each part. You can change an answer until the operator closes the question.</p>' : '<div class="verdict info">Answers are closed for now.</div>');
   html += '</div>';
   q.parts.forEach(function (p) { html += '<div class="card" id="card-' + cssId(p.id) + '"></div>'; });
   app.innerHTML = html;
