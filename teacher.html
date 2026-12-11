@@ -52,7 +52,7 @@
 </div>
 <div id="app"><div class="wrap"><div class="card waiting"><div class="pulse"></div><p class="muted">Loading…</p></div></div></div>
 <script>
-var T = { pin: sessionStorage.getItem('chem3pin') || '', st: null, qs: [], sel: null, view: 'live', timer: null, url: '', results: null };
+var T = { pin: localStorage.getItem('chem3pin') || '', st: null, qs: [], sel: null, view: 'live', timer: null, url: '', results: null };
 var app = document.getElementById('app');
 function esc(s) { return Draw.esc(s == null ? '' : s); }
 function call(fn) {
@@ -78,8 +78,35 @@ function boot() {
     document.getElementById('section').value = T.st.section || '';
     T.sel = T.st.qid && qById(T.st.qid) ? T.st.qid : T.qs[0].id;
     T.view = T.st.mode === 'review' ? 'review' : 'live';
+    var openQ = new URLSearchParams(location.search).get('open');
+    if (openQ) return quickOpen(openQ);
     layout(); refresh();
   }).catch(function (e) { app.innerHTML = '<div class="wrap"><div class="card err">' + esc(e.message) + '</div></div>'; });
+}
+/* teacher.html?open=<question id>: the "open on phones" chip on a slide. Opens that question for the
+   class section, then closes this tab so the slides are in front again. */
+function quickOpen(qid) {
+  var q = qById(qid);
+  ['modeSeg', 'section'].forEach(function (id) { document.getElementById(id).style.display = 'none'; });
+  var dash = location.href.replace(/\?.*$/, '');
+  function card(inner) { app.innerHTML = '<div class="wrap"><div class="card">' + inner + '</div></div>'; }
+  if (!q) return card('<h2 class="qtitle">Not in this LG</h2><p class="muted">The website has no question “' + esc(qid) + '”. Its questions are for ' + esc(window.DECK ? DECK.title : 'another LG') + '.</p><p><a class="btn ghost" href="' + esc(dash) + '">Open the dashboard</a></p>');
+  function go(sec) {
+    card('<div class="waiting"><div class="pulse"></div><p class="muted">Opening “' + esc(q.title) + '” on phones…</p></div>');
+    call('teacherSet', T.pin, { mode: 'live', section: sec, qid: q.id, open: true, revealed: false }).then(function () {
+      card('<span class="kicker">open on phones · ' + esc(sec) + '</span><h2 class="qtitle">✓ ' + esc(q.title) + '</h2>' +
+        '<p class="muted" id="qoMsg">Going back to your slides…</p>' +
+        '<div class="row" style="margin-top:10px"><a class="btn ghost" href="' + esc(dash) + '">Open the dashboard (results, reveal)</a></div>');
+      setTimeout(function () { window.close(); }, 1200);
+      setTimeout(function () { var m = document.getElementById('qoMsg'); if (m) m.textContent = 'Close this tab (Ctrl+W) to go back to your slides.'; }, 1700);
+    }).catch(function (e) { card('<p class="err">' + esc(e.message) + '</p>'); });
+  }
+  if (T.st.section) return go(T.st.section);
+  card('<h2 class="qtitle">Which class section?</h2><p class="muted">Asked once; answers from different sections stay apart.</p>' +
+    '<form id="secForm"><input class="namebox" id="secIn" list="sections" placeholder="e.g. 11-Sampaguita" aria-label="class section">' +
+    '<div class="row" style="margin-top:10px"><button class="btn" type="submit">Open on phones</button></div></form>');
+  document.getElementById('secIn').focus();
+  document.getElementById('secForm').onsubmit = function (ev) { ev.preventDefault(); var s = document.getElementById('secIn').value.trim(); if (s) go(s); };
 }
 function askPin(err) {
   app.innerHTML = '<div class="wrap"><form class="card" id="pinForm"><h2 class="qtitle">Teacher dashboard</h2><p class="muted">Type the teacher passcode.</p>' +
@@ -87,7 +114,7 @@ function askPin(err) {
     '<p class="err" role="alert" style="min-height:1.2em;margin:6px 0 0">' + esc(err || '') + '</p>' +
     '<div class="row" style="margin-top:6px"><button class="btn" type="submit">Open dashboard</button></div></form></div>';
   document.getElementById('pin').focus();
-  document.getElementById('pinForm').onsubmit = function (ev) { ev.preventDefault(); T.pin = document.getElementById('pin').value.trim(); sessionStorage.setItem('chem3pin', T.pin); boot(); };
+  document.getElementById('pinForm').onsubmit = function (ev) { ev.preventDefault(); T.pin = document.getElementById('pin').value.trim(); localStorage.setItem('chem3pin', T.pin); boot(); };
 }
 function setState(patch) {
   return call('teacherSet', T.pin, patch).then(function (st) { T.st = st; drawTop(); drawSide(); drawMain(); refresh(); }).catch(function (e) { alert(e.message); });
